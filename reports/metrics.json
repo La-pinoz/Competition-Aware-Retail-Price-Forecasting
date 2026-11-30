@@ -1,0 +1,69 @@
+{
+  "data": "retail_price.csv",
+  "model": "HurdlePriceModel (src/model.py)",
+  "rows_total": 595,
+  "rows_train": 520,
+  "rows_holdout": 75,
+  "rows_walk_forward": 262,
+  "holdout_start": "2018-07",
+  "holdout_zero_change_share": 0.5866666666666667,
+  "walk_forward_zero_change_share": 0.41603053435114506,
+  "cv_rmse": 8.765482640598647,
+  "best_params": {
+    "clf_min_samples_leaf": 6,
+    "reg_min_samples_leaf": 8
+  },
+  "walk_forward": {
+    "persistence (no change)": {
+      "rmse": 8.255767872661076,
+      "mae": 4.061409920038168,
+      "r2": -0.034505052294473204,
+      "pearson_final_price": 0.9943568807730879
+    },
+    "linear regression": {
+      "rmse": 8.852586588142373,
+      "mae": 5.94332840351597,
+      "r2": -0.18948244224348665,
+      "pearson_final_price": 0.9932065236526142
+    },
+    "previous model (single random forest)": {
+      "rmse": 8.092380305878251,
+      "mae": 4.500126805978954,
+      "r2": 0.00603695429095108,
+      "pearson_final_price": 0.99432713064072
+    },
+    "hurdle model (deployed)": {
+      "rmse": 7.606312400827766,
+      "mae": 4.080399233594497,
+      "r2": 0.12185549892591752,
+      "pearson_final_price": 0.9948658126021541
+    }
+  },
+  "holdout": {
+    "persistence (no change)": {
+      "rmse": 10.253765398224054,
+      "mae": 3.2530346284,
+      "r2": -0.013576612456386528,
+      "pearson_final_price": 0.989973968445219
+    },
+    "linear regression": {
+      "rmse": 10.083150644164837,
+      "mae": 4.385248965390743,
+      "r2": 0.01987303213255942,
+      "pearson_final_price": 0.9899489407176167
+    },
+    "previous model (single random forest)": {
+      "rmse": 9.220776026627503,
+      "mae": 3.9958438256203204,
+      "r2": 0.1803569255422265,
+      "pearson_final_price": 0.9916857918604852
+    },
+    "hurdle model (deployed)": {
+      "rmse": 9.687925628243262,
+      "mae": 3.715682700846349,
+      "r2": 0.09520244190358074,
+      "pearson_final_price": 0.9907606577938516
+    }
+  },
+  "note": "Evaluation models are trained only on months before those they predict; model.pkl is the same configuration refit on all rows."
+}

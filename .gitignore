@@ -1,0 +1,23 @@
+# Environments
+venv/
+env/
+
+# Python Cache
+__pycache__/
+*.pyc
+
+# OS generated files
+.DS_Store
+.venv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Tooling / retrain output from `docker compose run --rm train`
+.pytest_cache/
+.ruff_cache/
+artifacts/
+
+# Editors
+.vscode/
+.idea/

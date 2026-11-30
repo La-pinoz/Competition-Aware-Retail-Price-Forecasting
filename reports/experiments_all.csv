@@ -1,0 +1,92 @@
+features,model,wf_rmse,wf_mae,wf_dir,ho_rmse,ho_mae,ho_dir,stage,target,clip
+base (current),rf (current),8.4,4.822,0.594,8.575,4.034,0.615,features (model = current RF),,
+base - cats/time,rf (current),8.497,4.783,0.609,8.463,3.679,0.769,features (model = current RF),,
+ratio,rf (current),8.379,4.815,0.641,8.799,3.926,0.615,features (model = current RF),,
+base+ratio,rf (current),8.332,4.736,0.641,8.641,3.807,0.692,features (model = current RF),,
+ratio+moves,rf (current),8.123,4.473,0.641,9.309,4.019,0.769,features (model = current RF),,
+ratio+history,rf (current),8.486,4.764,0.5,9.009,3.636,0.769,features (model = current RF),,
+ratio+demand,rf (current),8.352,4.833,0.641,8.646,3.708,0.615,features (model = current RF),,
+ratio+calendar,rf (current),8.372,4.782,0.641,8.807,3.805,0.692,features (model = current RF),,
+ratio+product,rf (current),8.38,4.758,0.625,8.799,3.78,0.769,features (model = current RF),,
+ratio+scores,rf (current),8.364,4.801,0.656,8.801,3.925,0.615,features (model = current RF),,
+ratio+all,rf (current),8.455,4.676,0.594,9.48,3.501,0.923,features (model = current RF),,
+compact,rf (current),8.389,4.404,0.562,8.984,3.437,0.692,features (model = current RF),,
+persistence,-,8.256,4.061,0.0,10.254,3.253,0.0,features (model = current RF),,
+base + keep gap rows,rf (current),8.072,4.6,0.681,8.485,3.907,0.692,features (model = current RF),,
+"ratio, LEAKY (copies not masked)",rf (current),7.451,4.064,0.781,8.699,3.778,0.615,features (model = current RF),,
+base (current),persistence,8.256,4.061,0.0,10.254,3.253,0.0,models,,
+base (current),linear,9.336,6.157,0.547,9.826,4.272,0.692,models,,
+base (current),ridge,8.69,5.577,0.531,9.834,4.24,0.692,models,,
+base (current),huber,8.217,4.124,0.547,10.127,3.44,0.538,models,,
+base (current),rf (current),8.4,4.822,0.594,8.575,4.034,0.615,models,,
+base (current),rf leaf8,7.99,4.518,0.672,8.659,3.64,0.692,models,,
+base (current),rf abs-loss,8.005,4.247,0.719,9.168,3.942,0.615,models,,
+base (current),extra trees,8.218,4.603,0.672,8.757,3.694,0.692,models,,
+base (current),gbr huber,8.764,4.934,0.703,9.14,4.056,0.769,models,,
+base (current),gbr abs,8.148,4.138,0.672,9.622,3.56,0.538,models,,
+base (current),histgb,8.876,5.239,0.578,8.622,4.462,0.769,models,,
+base (current),hurdle rf expected,8.281,4.755,0.531,8.356,3.549,0.692,models,,
+base (current),hurdle rf gate,8.632,4.856,0.359,8.325,3.434,0.538,models,,
+base (current),rf shrink 0.5,8.133,4.336,0.594,9.303,3.623,0.615,models,,
+ratio,persistence,8.256,4.061,0.0,10.254,3.253,0.0,models,,
+ratio,linear,8.939,5.957,0.531,9.859,4.214,0.692,models,,
+ratio,ridge,8.623,5.567,0.562,9.868,4.22,0.692,models,,
+ratio,huber,8.181,4.109,0.516,10.133,3.445,0.538,models,,
+ratio,rf (current),8.379,4.815,0.641,8.799,3.926,0.615,models,,
+ratio,rf leaf8,8.014,4.461,0.656,8.794,3.724,0.769,models,,
+ratio,rf abs-loss,7.997,4.188,0.719,9.292,3.949,0.538,models,,
+ratio,extra trees,8.161,4.542,0.641,8.74,3.612,0.769,models,,
+ratio,gbr huber,8.584,4.844,0.672,9.262,4.102,0.615,models,,
+ratio,gbr abs,8.241,4.139,0.672,9.668,3.618,0.538,models,,
+ratio,histgb,9.394,5.473,0.578,8.682,4.445,0.615,models,,
+ratio,hurdle rf expected,8.246,4.69,0.562,8.535,3.625,0.615,models,,
+ratio,hurdle rf gate,8.494,4.702,0.438,8.587,3.508,0.462,models,,
+ratio,rf shrink 0.5,8.121,4.336,0.641,9.426,3.567,0.615,models,,
+base (current),rf (current),8.4,4.822,0.594,8.575,4.034,0.615,targets / winsorizing,diff,
+base (current),rf (current),8.106,4.395,0.656,8.941,3.862,0.615,targets / winsorizing,diff,0.02
+base (current),rf (current),8.284,4.745,0.594,9.144,4.13,0.769,targets / winsorizing,pct,
+base (current),rf (current),8.075,4.527,0.656,9.168,4.002,0.769,targets / winsorizing,pct,0.02
+base (current),rf (current),8.226,4.689,0.625,8.946,3.982,0.769,targets / winsorizing,logratio,
+base (current),rf (current),8.034,4.504,0.656,9.168,3.913,0.769,targets / winsorizing,logratio,0.02
+base (current),extra trees,8.218,4.603,0.672,8.757,3.694,0.692,targets / winsorizing,diff,
+base (current),extra trees,8.037,4.432,0.578,9.208,3.782,0.769,targets / winsorizing,diff,0.02
+base (current),extra trees,8.304,4.616,0.609,8.946,3.644,0.769,targets / winsorizing,pct,
+base (current),extra trees,7.954,4.357,0.609,9.163,3.82,0.615,targets / winsorizing,pct,0.02
+base (current),extra trees,8.134,4.509,0.641,8.93,3.673,0.769,targets / winsorizing,logratio,
+base (current),extra trees,7.883,4.348,0.625,9.154,3.831,0.615,targets / winsorizing,logratio,0.02
+base (current),gbr huber,8.764,4.934,0.703,9.14,4.056,0.769,targets / winsorizing,diff,
+base (current),gbr huber,8.437,4.634,0.688,9.259,4.186,0.692,targets / winsorizing,diff,0.02
+base (current),gbr huber,8.692,4.859,0.672,9.334,4.184,0.615,targets / winsorizing,pct,
+base (current),gbr huber,8.741,4.889,0.641,9.465,4.171,0.615,targets / winsorizing,pct,0.02
+base (current),gbr huber,8.759,4.901,0.688,9.413,4.236,0.538,targets / winsorizing,logratio,
+base (current),gbr huber,8.591,4.81,0.688,9.433,4.206,0.538,targets / winsorizing,logratio,0.02
+base (current),hurdle rf expected,8.281,4.755,0.531,8.356,3.549,0.692,targets / winsorizing,diff,
+base (current),hurdle rf expected,8.049,4.407,0.578,8.864,3.591,0.692,targets / winsorizing,diff,0.02
+base (current),hurdle rf expected,8.09,4.648,0.609,8.987,3.848,0.769,targets / winsorizing,pct,
+base (current),hurdle rf expected,7.903,4.435,0.594,9.176,3.813,0.692,targets / winsorizing,pct,0.02
+base (current),hurdle rf expected,8.011,4.587,0.609,8.935,3.792,0.692,targets / winsorizing,logratio,
+base (current),hurdle rf expected,7.895,4.409,0.609,9.046,3.751,0.538,targets / winsorizing,logratio,0.02
+ratio,rf (current),8.379,4.815,0.641,8.799,3.926,0.615,targets / winsorizing,diff,
+ratio,rf (current),8.12,4.375,0.641,9.056,3.82,0.692,targets / winsorizing,diff,0.02
+ratio,rf (current),8.38,4.697,0.594,9.401,4.17,0.769,targets / winsorizing,pct,
+ratio,rf (current),8.032,4.408,0.625,9.354,3.844,0.692,targets / winsorizing,pct,0.02
+ratio,rf (current),8.261,4.601,0.625,9.332,4.074,0.692,targets / winsorizing,logratio,
+ratio,rf (current),8.011,4.384,0.656,9.236,3.847,0.538,targets / winsorizing,logratio,0.02
+ratio,extra trees,8.161,4.542,0.641,8.74,3.612,0.769,targets / winsorizing,diff,
+ratio,extra trees,7.982,4.377,0.609,9.193,3.762,0.692,targets / winsorizing,diff,0.02
+ratio,extra trees,8.327,4.587,0.578,9.083,3.721,0.769,targets / winsorizing,pct,
+ratio,extra trees,7.946,4.332,0.594,9.374,3.799,0.538,targets / winsorizing,pct,0.02
+ratio,extra trees,8.231,4.538,0.594,9.111,3.817,0.692,targets / winsorizing,logratio,
+ratio,extra trees,7.914,4.315,0.609,9.283,3.848,0.615,targets / winsorizing,logratio,0.02
+ratio,gbr huber,8.584,4.844,0.672,9.262,4.102,0.615,targets / winsorizing,diff,
+ratio,gbr huber,8.342,4.578,0.688,9.353,4.164,0.538,targets / winsorizing,diff,0.02
+ratio,gbr huber,8.693,4.902,0.688,9.279,4.103,0.692,targets / winsorizing,pct,
+ratio,gbr huber,8.484,4.691,0.672,9.318,4.06,0.615,targets / winsorizing,pct,0.02
+ratio,gbr huber,8.606,4.831,0.719,9.182,4.034,0.692,targets / winsorizing,logratio,
+ratio,gbr huber,8.495,4.693,0.672,9.266,4.073,0.615,targets / winsorizing,logratio,0.02
+ratio,hurdle rf expected,8.246,4.69,0.562,8.535,3.625,0.615,targets / winsorizing,diff,
+ratio,hurdle rf expected,8.038,4.374,0.578,8.948,3.651,0.692,targets / winsorizing,diff,0.02
+ratio,hurdle rf expected,8.169,4.59,0.641,9.069,3.893,0.538,targets / winsorizing,pct,
+ratio,hurdle rf expected,7.904,4.371,0.609,9.347,3.816,0.538,targets / winsorizing,pct,0.02
+ratio,hurdle rf expected,8.085,4.535,0.641,8.943,3.841,0.615,targets / winsorizing,logratio,
+ratio,hurdle rf expected,7.905,4.339,0.641,9.275,3.783,0.538,targets / winsorizing,logratio,0.02

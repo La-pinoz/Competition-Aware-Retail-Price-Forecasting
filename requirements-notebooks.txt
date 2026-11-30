@@ -1,0 +1,9 @@
+# Extra packages for the notebooks in notebooks/
+-r requirements.txt
+jupyter
+nbconvert
+ipykernel
+plotly
+statsmodels
+seaborn
+xgboost

@@ -1,0 +1,11 @@
+# Runtime: dashboard + training (python -m src.train). Tested on Python 3.12.
+# scikit-learn is pinned exactly because model.pkl must be loaded by the
+# same version that saved it.
+streamlit==1.67.0
+pandas==3.1.1
+numpy==2.5.5
+scikit-learn==1.9.1
+scipy==1.18.1
+shap==0.54.1
+matplotlib==3.11.2
+joblib==1.6.0

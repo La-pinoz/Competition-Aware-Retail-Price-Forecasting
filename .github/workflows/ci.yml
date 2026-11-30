@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check .
+      - name: Tests (features, leakage guard, model, inference, dashboard)
+        run: pytest
+      - name: Retrain from scratch and check the reported metrics are reproducible
+        run: |
+          python -m src.train --out /tmp/model.pkl --report /tmp/metrics.json
+          python - <<'EOF'
+          import json
+          new = json.load(open("/tmp/metrics.json"))["walk_forward"]
+          old = json.load(open("reports/metrics.json"))["walk_forward"]
+          for name in old:
+              for k in ("rmse", "mae"):
+                  assert abs(new[name][k] - old[name][k]) < 0.05, (name, k, new[name][k], old[name][k])
+          print("walk-forward metrics reproduced")
+          EOF
+
+  docker:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build image
+        run: docker build -t price-optimizer .
+      - name: Start container and wait for the health check
+        run: |
+          docker run -d --name app -p 8501:8501 price-optimizer
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8501/_stcore/health; then echo; exit 0; fi
+            sleep 2
+          done
+          docker logs app
+          exit 1
