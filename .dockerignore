@@ -1,10 +1,9 @@
-# Allow-list: the image only needs the app, the model and the training code/data.
+# Allow-list: the image only needs the app, its code, the model and the metrics it shows.
 *
 !requirements.txt
 !app.py
 !model.pkl
 !src/
 !reports/metrics.json
-!data/retail_price.csv
 **/__pycache__
 **/*.pyc

@@ -13,10 +13,9 @@ __pycache__/
 # Jupyter
 .ipynb_checkpoints/
 
-# Tooling / retrain output from `docker compose run --rm train`
+# Tooling
 .pytest_cache/
 .ruff_cache/
-artifacts/
 
 # Local working notes
 CLEANUP_PLAN.md

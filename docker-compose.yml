@@ -6,16 +6,3 @@ services:
     ports:
       - "8501:8501"
     restart: unless-stopped
-
-  # Retrain inside the pinned environment and write the artifacts back to ./artifacts:
-  #   docker compose run --rm train
-  # Then copy artifacts/model.pkl and artifacts/metrics.json over model.pkl and
-  # reports/metrics.json, and rebuild the app image.
-  train:
-    image: price-optimizer
-    build: .
-    profiles: ["train"]
-    user: root
-    volumes:
-      - ./artifacts:/out
-    command: ["python", "-m", "src.train", "--out", "/out/model.pkl", "--report", "/out/metrics.json"]

@@ -1,8 +1,17 @@
 """The calculations behind the numbers that src/report.py gives the README, on hand-worked data."""
+import sys
+
 import pandas as pd
 import pytest
 
-from src.report import big_move_stats, change_rates_by_copy_flag, change_split_stats, copy_slot_stats
+from src.report import (
+    big_move_stats,
+    change_rates_by_copy_flag,
+    change_split_stats,
+    copy_slot_stats,
+    main,
+    report_differences,
+)
 
 
 def test_copy_slot_stats_counts_the_slots_that_copy_our_row():
@@ -25,6 +34,50 @@ def test_copy_slot_stats_counts_the_slots_that_copy_our_row():
     }
     assert stats["comp_2"] == stats["comp_3"] == {
         "rows": 0, "share": 0.0, "products": 0, "price_matches": 0, "score_matches": 0}
+
+
+COMMITTED = {"data": "x.csv", "walk_forward": {"rmse": 7.61, "rows": 262, "seeds": [{"seed": 0}]}}
+
+
+def stale(**walk_forward) -> dict:
+    """COMMITTED, with some of its walk_forward entries replaced."""
+    return {**COMMITTED, "walk_forward": {**COMMITTED["walk_forward"], **walk_forward}}
+
+
+def test_report_differences_allows_only_small_numeric_drift():
+    assert report_differences(COMMITTED, stale()) == []
+    assert report_differences(COMMITTED, stale(rmse=7.65)) == []
+    assert report_differences(COMMITTED, stale(rmse=7.67)) == ["/walk_forward/rmse: committed 7.61, now 7.67"]
+    assert report_differences(COMMITTED, stale(rows=263)) == ["/walk_forward/rows: committed 262, now 263"]
+
+
+def test_report_differences_holds_shares_to_half_a_percentage_point():
+    """The README quotes these as percentages, so a few points of drift would make it wrong."""
+    committed = {"p_lower_mae": 0.305}
+    assert report_differences(committed, {"p_lower_mae": 0.308}) == []
+    assert report_differences(committed, {"p_lower_mae": 0.35}) == [
+        "/p_lower_mae: committed 0.305, now 0.35"]
+
+
+def test_report_differences_flags_changed_text_and_structure():
+    assert report_differences(COMMITTED, {**COMMITTED, "data": "y.csv"}) == [
+        "/data: committed 'x.csv', now 'y.csv'"]
+    assert report_differences(COMMITTED, stale(mae=4.1)) == ["/walk_forward: keys differ (mae)"]
+    assert report_differences(stale(mae=4.1), COMMITTED) == ["/walk_forward: keys differ (mae)"]
+    assert report_differences(COMMITTED, stale(seeds=[])) == [
+        "/walk_forward/seeds: committed 1 items, now 0"]
+    assert report_differences(COMMITTED, stale(seeds=[{"seed": 1}])) == [
+        "/walk_forward/seeds/0/seed: committed 0, now 1"]
+
+
+def test_checking_the_report_being_written_is_refused(tmp_path, monkeypatch, capsys):
+    """It would overwrite the committed report, so a failed check would pass when rerun."""
+    report = str(tmp_path / "analysis.json")
+    monkeypatch.setattr(sys, "argv", ["report", "--metrics", str(tmp_path / "missing.json"),
+                                      "--out", report, "--check", report])
+    with pytest.raises(SystemExit):
+        main()
+    assert "--check needs a different --out" in capsys.readouterr().err
 
 
 def two_months(product_id, new_price, comp_1, fp1) -> list[dict]:

@@ -1,4 +1,5 @@
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.base import clone
 
@@ -39,6 +40,29 @@ def test_prediction_is_expected_log_ratio_in_dollars(fitted, data):
     X, _ = data
     expected = X["lag_unit_price"] * (np.exp(fitted.change_probability(X) * fitted.regressor_.predict(X)) - 1)
     np.testing.assert_allclose(fitted.predict(X), expected)
+
+
+def test_size_regressor_learns_from_changed_months_only(data):
+    """Months without a price change must not affect it, not even through its clipping limits."""
+    X, y = data
+    changed = y.abs() > 1e-6
+    assert 0 < changed.sum() < len(y)
+    changed_only = HurdlePriceModel(n_estimators=20).fit(X[changed], y[changed])
+    # The same changed months, in the same order, followed by every unchanged one
+    both = HurdlePriceModel(n_estimators=20).fit(pd.concat([X[changed], X[~changed]]),
+                                                 pd.concat([y[changed], y[~changed]]))
+    np.testing.assert_allclose(both.regressor_.predict(X), changed_only.regressor_.predict(X))
+
+
+def test_extreme_training_moves_are_clipped(data):
+    """A 20% clip keeps the regressor's output inside the middle 60% of the moves it trained on."""
+    X, y = data
+    changed = y.abs() > 1e-6
+    moves = np.log((X["lag_unit_price"] + y) / X["lag_unit_price"])[changed]
+    model = HurdlePriceModel(n_estimators=20, clip_quantile=0.2, reg_min_samples_leaf=1).fit(X, y)
+    sizes = model.regressor_.predict(X)
+    assert sizes.min() >= np.quantile(moves, 0.2) - 1e-9
+    assert sizes.max() <= np.quantile(moves, 0.8) + 1e-9
 
 
 def test_recommended_price_stays_positive(fitted, data):

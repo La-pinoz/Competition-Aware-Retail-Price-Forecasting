@@ -8,6 +8,9 @@ Two evaluations are reported:
   * walk-forward (Jan–Jun 2018): retrain on all earlier months, predict the next
     month; ~260 pooled predictions. This is the more reliable comparison.
   * holdout (Jul–Aug 2018): a single out-of-time split, ~75 rows; noisy.
+
+The hurdle model's leaf sizes are tuned inside whatever it is trained on (see
+tuned_hurdle), so neither evaluation tunes on a month it predicts.
 """
 import argparse
 import json
@@ -35,12 +38,8 @@ from src.features import FEATURE_COLUMNS, TARGET_COLUMN, preprocess_training_dat
 from src.model import CHANGE_EPS, HurdlePriceModel
 from src.paths import ROOT
 
-# Expanding-window CV inside the training period, cut on calendar months.
-CV_WINDOWS = [
-    (pd.Timestamp("2017-10-01"), pd.Timestamp("2018-01-01")),
-    (pd.Timestamp("2018-01-01"), pd.Timestamp("2018-04-01")),
-    (pd.Timestamp("2018-04-01"), pd.Timestamp("2018-07-01")),
-]
+CV_FOLDS = 3
+CV_MONTHS_PER_FOLD = 3
 
 PARAM_GRID = {
     "clf_min_samples_leaf": [3, 6],
@@ -57,10 +56,35 @@ BASELINES = {
 }
 
 
-def month_folds(dates: pd.Series):
-    dates = dates.reset_index(drop=True)
-    for start, end in CV_WINDOWS:
-        yield np.flatnonzero(dates < start), np.flatnonzero((dates >= start) & (dates < end))
+class MonthWindowSplit:
+    """Expanding-window cross-validation, cut on calendar months (a scikit-learn CV splitter).
+
+    The last nine months of the data being split are cut into three blocks of three.
+    Each block is scored by a model trained on every month before it. The blocks are
+    counted back from the end of that data, so they never reach past it.
+    Months are read from the ``months_since_start`` feature.
+    """
+
+    def get_n_splits(self, X=None, y=None, groups=None) -> int:
+        return CV_FOLDS
+
+    def split(self, X, y=None, groups=None):
+        month = X["months_since_start"].to_numpy()
+        after_last = month.max() + 1
+        for blocks_back in range(CV_FOLDS, 0, -1):
+            start = after_last - blocks_back * CV_MONTHS_PER_FOLD
+            end = start + CV_MONTHS_PER_FOLD
+            yield np.flatnonzero(month < start), np.flatnonzero((month >= start) & (month < end))
+
+
+def tuned_hurdle(random_state: int = 42) -> GridSearchCV:
+    """The deployed procedure: a hurdle model that grid-searches its leaf sizes when fitted.
+
+    The search only sees the rows passed to ``fit``. So walk_forward_predictions, which
+    fits a fresh copy before each month, re-tunes before each month on earlier months only.
+    """
+    return GridSearchCV(HurdlePriceModel(random_state=random_state), PARAM_GRID,
+                        cv=MonthWindowSplit(), scoring="neg_root_mean_squared_error")
 
 
 def train_model(data_path: Path, model_path: Path, report_path: Path) -> dict:
@@ -73,14 +97,13 @@ def train_model(data_path: Path, model_path: Path, report_path: Path) -> dict:
     print(f"Rows: {len(df)} | train {len(train_df)} (< {HOLDOUT_START:%b %Y}) "
           f"| holdout {len(test_df)} ({HOLDOUT_START:%b %Y} onwards)")
 
-    print("Grid search (hurdle model, 3 calendar-month folds) ...")
-    search = GridSearchCV(HurdlePriceModel(), PARAM_GRID,
-                          cv=list(month_folds(train_df["month_year"])),
-                          scoring="neg_root_mean_squared_error")
-    search.fit(X_train, y_train)
+    # model.pkl takes its leaf sizes from this search, which never sees the holdout
+    print(f"Grid search (hurdle model, {CV_FOLDS} calendar-month folds) on the pre-holdout months ...")
+    search = tuned_hurdle().fit(X_train, y_train)
     print(f"Best params: {search.best_params_} | CV RMSE {-search.best_score_:.3f}")
 
-    models = {**BASELINES, "hurdle model (deployed)": HurdlePriceModel(**search.best_params_)}
+    models = {**BASELINES, "hurdle model (deployed)": tuned_hurdle()}
+    print("Evaluating (the hurdle model is re-tuned before each walk-forward month) ...")
     holdout, wf = {}, {}
     for name, model in models.items():
         holdout[name] = regression_metrics(*holdout_predictions(df, FEATURE_COLUMNS, model))
@@ -125,8 +148,9 @@ def train_model(data_path: Path, model_path: Path, report_path: Path) -> dict:
         "best_params": search.best_params_,
         "walk_forward": wf,
         "holdout": holdout,
-        "note": "Evaluation models are trained only on months before those they predict; "
-                "model.pkl is the same configuration refit on all rows.",
+        "note": "Evaluation models are tuned and trained only on months before those they predict. "
+                "model.pkl uses the leaf sizes tuned on the months before the holdout "
+                "(best_params) and is refit on all rows.",
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)
     report_path.write_text(json.dumps(report, indent=2))

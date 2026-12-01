@@ -71,31 +71,57 @@ def mask_own_listing_copies(raw: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def engineer_lag_features(df: pd.DataFrame, consecutive_only: bool = True) -> pd.DataFrame:
-    """Adds last month's own price and freight, and each competitor's last price, per product.
-
-    Rows whose previous observation is not exactly the previous calendar month
-    get NaN lags (the product skipped months), so "lag" always means
-    "previous month", matching what the dashboard asks the user for.
-    consecutive_only=False (experiments only) takes the previous observation
-    however old it is.
-    """
+def _sort_by_product_and_month(df: pd.DataFrame) -> pd.DataFrame:
+    """A copy with month_year parsed, ordered by product and then month."""
     df = df.copy()
     if not pd.api.types.is_datetime64_any_dtype(df["month_year"]):
         df["month_year"] = pd.to_datetime(df["month_year"], format=DATE_FORMAT)
+    return df.sort_values(["product_id", "month_year"])
 
-    df = df.sort_values(["product_id", "month_year"])
+
+def _previous_values(df: pd.DataFrame, columns: list[str], consecutive_only: bool = True) -> pd.DataFrame:
+    """``columns`` as they were in the same product's previous row (``df`` sorted as above).
+
+    Rows whose previous observation is not exactly the previous calendar month get NaN
+    (the product skipped months), so "previous" always means "previous month".
+    consecutive_only=False takes the previous observation however old it is.
+    """
     grouped = df.groupby("product_id")
     prev_date = grouped["month_year"].shift(1)
     if consecutive_only:
         usable = prev_date == (df["month_year"] - pd.DateOffset(months=1))
     else:
         usable = prev_date.notna()
+    return pd.DataFrame({column: grouped[column].shift(1).where(usable) for column in columns})
 
-    df["lag_unit_price"] = grouped["unit_price"].shift(1).where(usable)
-    df["lag_freight_price"] = grouped["freight_price"].shift(1).where(usable)
+
+def engineer_lag_features(df: pd.DataFrame, consecutive_only: bool = True) -> pd.DataFrame:
+    """Adds last month's own price and freight, and each competitor's last price, per product.
+
+    "Last month" means the previous calendar month, matching what the dashboard asks
+    the user for. consecutive_only=False is for experiments only.
+    """
+    df = _sort_by_product_and_month(df)
+    comp_prices = [f"comp_{i}" for i in COMPETITORS]
+    previous = _previous_values(df, ["unit_price", "freight_price", *comp_prices], consecutive_only)
+
+    df["lag_unit_price"] = previous["unit_price"]
+    df["lag_freight_price"] = previous["freight_price"]
     for i in COMPETITORS:
-        df[f"lag_comp_{i}"] = grouped[f"comp_{i}"].shift(1).where(usable)
+        df[f"lag_comp_{i}"] = previous[f"comp_{i}"]
+    return df
+
+
+def delay_competitor_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """Shows every competitor as it was the month before (src/report.py only).
+
+    This is the alternative to assuming this month's competitor prices are known
+    when ours is set. Own-listing copies must be blanked first: that rule compares
+    a slot with our row from the same month.
+    """
+    df = _sort_by_product_and_month(df)
+    columns = [name for i in COMPETITORS for name in (f"comp_{i}", f"fp{i}", f"ps{i}")]
+    df[columns] = _previous_values(df, columns)
     return df
 
 
@@ -182,18 +208,22 @@ def engineer_candidate_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def build_candidate_features(raw: pd.DataFrame, consecutive_only: bool = True,
-                             mask_copies: bool = True) -> pd.DataFrame:
+                             mask_copies: bool = True,
+                             competitors_a_month_late: bool = False) -> pd.DataFrame:
     """Raw Kaggle rows -> every column experiments/ can choose from, plus the target.
 
     The defaults give the rows the deployed model trains on: months that follow
     the previous calendar month, with competitor slots that copy our own row
     blanked (see mask_own_listing_copies).
 
-    The two flags are for experiments only. consecutive_only=False also keeps
-    months that follow a gap in a product's history. mask_copies=False
-    deliberately reproduces the leaky setup.
+    The three flags are for experiments/ and src/report.py only. consecutive_only=False
+    also keeps months that follow a gap in a product's history. mask_copies=False
+    deliberately reproduces the leaky setup. competitors_a_month_late=True uses only
+    competitor values from earlier months (see delay_competitor_columns).
     """
     df = mask_own_listing_copies(raw) if mask_copies else raw
+    if competitors_a_month_late:
+        df = delay_competitor_columns(df)
     df = engineer_lag_features(df, consecutive_only)
     df = engineer_competitor_features(df)
     df = engineer_temporal_features(df, date_col="month_year")

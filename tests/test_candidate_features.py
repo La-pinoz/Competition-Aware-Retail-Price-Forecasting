@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.features import FEATURE_COLUMNS, build_candidate_features
+from src.features import DATE_FORMAT, FEATURE_COLUMNS, build_candidate_features
 
 
 @pytest.fixture
@@ -80,6 +80,47 @@ def test_copied_competitor_slot_is_blanked_unless_masking_is_off(history):
         "comp1_logratio": 0.0,
         "ps1_gap": 0.5,
     })
+
+
+def test_competitors_a_month_late_shows_each_slot_as_it_was_last_month(history):
+    history["comp_2"] = [90.0, 99.0, 95.0, 90.0, 85.0]
+    # February's slot 3 is a copy of our February row: 12 is our freight in that month only
+    history.loc[1, ["freight_price", "fp3", "comp_3"]] = [12.0, 12.0, 110.0]
+    df = build_candidate_features(history, competitors_a_month_late=True)
+
+    # Same product-months and targets as with this month's competitors
+    assert list(df["month_year"].dt.month) == [2, 3, 6]
+    assert list(df["price_diff"]) == [10.0, 0.0, 6.0]
+
+    february, march, june = (df.iloc[i] for i in range(3))
+    assert_columns(february, {
+        "comp2_logratio": np.log(100 / 90),  # January's 90
+        "fp2_gap": 10 - 2,
+        "comp2_moved": np.nan,  # would need December's price
+    })
+    assert_columns(march, {
+        "comp2_logratio": np.log(110 / 99),  # February's 99
+        "comp2_moved": np.log(99 / 90),  # January to February
+        "comp3_logratio": np.nan, "fp3_gap": np.nan,  # blanked as a copy of February's row
+    })
+    assert_columns(june, {
+        "comp2_logratio": np.log(120 / 90),  # May's 90
+        "comp2_moved": np.nan,  # April is missing, so May has no move to show
+    })
+
+
+def test_with_competitors_a_month_late_no_feature_uses_this_months_competitors(raw):
+    month = pd.to_datetime(raw["month_year"], format=DATE_FORMAT)
+    last = month == month.max()
+    changed = raw.copy()
+    changed.loc[last, ["comp_1", "comp_2", "comp_3"]] *= 1.5
+    changed.loc[last, ["fp1", "fp2", "fp3"]] += 7
+
+    late = partial(build_candidate_features, competitors_a_month_late=True)
+    pd.testing.assert_frame_equal(late(raw)[FEATURE_COLUMNS], late(changed)[FEATURE_COLUMNS])
+    # ... whereas the deployed features do use them
+    assert not build_candidate_features(raw)[FEATURE_COLUMNS].equals(
+        build_candidate_features(changed)[FEATURE_COLUMNS])
 
 
 def test_candidate_columns_do_not_depend_on_this_months_price_or_demand(reprice_last_month):

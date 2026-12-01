@@ -78,31 +78,32 @@
     }
   },
   "walk_forward": {
-    "params": {
-      "clf_min_samples_leaf": 6,
-      "reg_min_samples_leaf": 8
-    },
     "rows": 262,
     "persistence": {
       "rmse": 8.255767872661076,
       "mae": 4.061409920038168
     },
     "copies_blanked": {
-      "rmse": 7.606312400827766,
-      "mae": 4.080399233594497,
-      "rmse_cut_vs_persistence": 0.07866687652204696
+      "rmse": 7.609894796612274,
+      "mae": 4.1391271434557,
+      "rmse_cut_vs_persistence": 0.07823295010360054
     },
     "copies_left_in": {
-      "rmse": 7.331584620608663,
-      "mae": 3.6936482880579526,
-      "rmse_cut_vs_persistence": 0.11194394831676902
+      "rmse": 7.194024757132475,
+      "mae": 3.6102703460413297,
+      "rmse_cut_vs_persistence": 0.1286062219656826
+    },
+    "competitors_a_month_late": {
+      "rmse": 7.9896990630146,
+      "mae": 4.419092599804664,
+      "rmse_cut_vs_persistence": 0.032228232885224584
     },
     "big_moves": {
       "threshold": 5.0,
       "rows": 64,
       "mean_abs_change": 13.864001184375002,
-      "mean_abs_prediction": 2.8520911207738413,
-      "rmse": 15.012635384411025,
+      "mean_abs_prediction": 3.1994782259778276,
+      "rmse": 14.951455241385986,
       "persistence_rmse": 16.470519619880957,
       "direction_accuracy": 0.609375,
       "falls": 45,
@@ -111,59 +112,63 @@
     "by_change": {
       "no_change": {
         "rows": 109,
-        "mean_abs_prediction": 0.7156149176527378
+        "mean_abs_prediction": 0.8051228723770009
       },
       "changed": {
         "rows": 153,
-        "mae": 6.477533158023594,
+        "mae": 6.514332800629414,
         "persistence_mae": 6.954832673529411
       }
     },
     "bootstrap_deployed_vs": {
       "persistence": {
-        "p_lower_mse": 0.979,
-        "p_lower_mae": 0.447
+        "p_lower_mse": 0.9716,
+        "p_lower_mae": 0.3052
       },
       "random forest": {
-        "p_lower_mse": 0.9782,
-        "p_lower_mae": 0.9998
+        "p_lower_mse": 0.9816,
+        "p_lower_mae": 0.9992
+      },
+      "competitors a month late": {
+        "p_lower_mse": 0.9574,
+        "p_lower_mae": 0.9966
       }
     },
     "seeds": {
       "runs": [
         {
           "seed": 0,
-          "rmse": 7.600032990637446,
-          "mae": 4.066427283145242
+          "rmse": 7.724237103484137,
+          "mae": 4.174049752811599
         },
         {
           "seed": 1,
-          "rmse": 7.600461012590687,
-          "mae": 4.076250015768941
+          "rmse": 7.668837030114325,
+          "mae": 4.168002577823955
         },
         {
           "seed": 2,
-          "rmse": 7.564403386216038,
-          "mae": 4.056959917013586
+          "rmse": 7.644329186683549,
+          "mae": 4.163232941124047
         },
         {
           "seed": 3,
-          "rmse": 7.608041496876838,
-          "mae": 4.0788926094827405
+          "rmse": 7.622512050795969,
+          "mae": 4.144390550541412
         },
         {
           "seed": 4,
-          "rmse": 7.588474076308124,
-          "mae": 4.0544737448491635
+          "rmse": 7.66954538051987,
+          "mae": 4.1546741773037486
         }
       ],
       "mean": {
-        "rmse": 7.592282592525827,
-        "mae": 4.066600714051934
+        "rmse": 7.66589215031957,
+        "mae": 4.160869999920952
       },
       "std": {
-        "rmse": 0.015277782772604758,
-        "mae": 0.009841119293725406
+        "rmse": 0.033979247793685455,
+        "mae": 0.010393493298086857
       }
     }
   }

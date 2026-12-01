@@ -8,7 +8,9 @@ price change at all (~52% exactly zero):
 * A random-forest classifier estimates P(change).
 * A random-forest regressor, trained only on months where the price changed,
   estimates the size of the change as a log ratio (scale-free across cheap and
-  expensive products). Extreme training moves are clipped at the 2%/98% quantiles.
+  expensive products). Extreme training moves are clipped at the 2%/98% quantiles
+  of those changed months. Unchanged months (log ratio exactly 0) are left out of
+  the quantiles too: counted in, they would pull both limits towards zero.
 * The result is converted back to dollars: lag_unit_price x (exp(prediction) - 1).
 
 The estimator takes features (which must include ``lag_unit_price``) and the
@@ -53,10 +55,10 @@ class HurdlePriceModel(BaseEstimator, RegressorMixin):
     def fit(self, X: pd.DataFrame, y):
         lag = X["lag_unit_price"].to_numpy(dtype=float)
         y = np.asarray(y, dtype=float)
-        log_ratio = to_log_ratio(y, lag)
-        if self.clip_quantile:
-            log_ratio = clip_extremes(log_ratio, self.clip_quantile)
         changed = np.abs(y) > self.change_eps
+        sizes = to_log_ratio(y[changed], lag[changed])
+        if self.clip_quantile:
+            sizes = clip_extremes(sizes, self.clip_quantile)
 
         self.classifier_ = RandomForestClassifier(
             n_estimators=self.n_estimators, min_samples_leaf=self.clf_min_samples_leaf,
@@ -64,7 +66,7 @@ class HurdlePriceModel(BaseEstimator, RegressorMixin):
         self.regressor_ = RandomForestRegressor(
             n_estimators=self.n_estimators, max_depth=self.reg_max_depth,
             min_samples_leaf=self.reg_min_samples_leaf,
-            random_state=self.random_state, n_jobs=-1).fit(X[changed], log_ratio[changed])
+            random_state=self.random_state, n_jobs=-1).fit(X[changed], sizes)
         self.feature_names_in_ = np.asarray(X.columns)
         return self
 

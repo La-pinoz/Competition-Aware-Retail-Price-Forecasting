@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -27,6 +29,24 @@ def test_prediction_adds_up(bundle, dashboard_input):
     explanation = result.explanation
     assert explanation.base_values + explanation.values.sum() == pytest.approx(result.price_change, abs=1e-6)
     assert list(result.features.columns) == FEATURE_COLUMNS
+
+
+def test_explanation_is_repeatable(bundle, dashboard_input):
+    """Two identical clicks must draw identical SHAP bars."""
+    first, second = (make_prediction(bundle, dashboard_input).explanation for _ in range(2))
+    # atol: parallel tree averaging can differ in the last bits
+    np.testing.assert_allclose(first.values, second.values, rtol=0, atol=1e-9)
+
+
+def test_explanation_is_repeatable_when_dashboard_sessions_overlap(bundle, dashboard_input):
+    """Streamlit runs each session on its own thread, and SHAP draws from NumPy's shared generator."""
+    def bars(_):
+        return make_prediction(bundle, dashboard_input).explanation.values
+
+    alone = bars(0)
+    with ThreadPoolExecutor(max_workers=4) as sessions:
+        for together in sessions.map(bars, range(4)):
+            np.testing.assert_allclose(together, alone, rtol=0, atol=1e-9)
 
 
 def test_matching_competitors_means_little_change(bundle, dashboard_input):

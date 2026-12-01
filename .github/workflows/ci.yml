@@ -32,6 +32,10 @@ jobs:
                   assert abs(new[name][k] - old[name][k]) < 0.05, (name, k, new[name][k], old[name][k])
           print("walk-forward metrics reproduced")
           EOF
+      - name: Check that the README's other numbers (reports/analysis.json) are up to date
+        run: >-
+          python -m src.report --metrics /tmp/metrics.json --out /tmp/analysis.json
+          --check reports/analysis.json
 
   docker:
     needs: test

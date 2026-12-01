@@ -1,4 +1,5 @@
 """Inference + SHAP explanation for the dashboard."""
+import threading
 import warnings
 from dataclasses import dataclass
 
@@ -9,6 +10,9 @@ import shap
 import sklearn
 
 from src.features import FEATURE_COLUMNS, month_label, preprocess_inference_data
+
+# SHAP uses NumPy's one global random generator, shared by every dashboard session (a thread)
+_SHAP_LOCK = threading.Lock()
 
 
 @dataclass
@@ -22,7 +26,7 @@ class Prediction:
 
 
 def load_prediction_model(model_path: str = "model.pkl") -> dict:
-    """Loads the bundle written by src/train.py and builds its SHAP explainer once."""
+    """Loads the bundle written by src/train.py and checks that it fits this code."""
     bundle = joblib.load(model_path)
     if not isinstance(bundle, dict) or "model" not in bundle:
         raise ValueError(f"{model_path} is not a model bundle; retrain with `python -m src.train`.")
@@ -31,7 +35,11 @@ def load_prediction_model(model_path: str = "model.pkl") -> dict:
     if bundle.get("sklearn_version") != sklearn.__version__:
         warnings.warn(f"model.pkl was saved with scikit-learn {bundle.get('sklearn_version')}, "
                       f"running {sklearn.__version__}. Pin versions or retrain.", stacklevel=2)
+    return bundle
 
+
+def explain(bundle: dict, row: pd.DataFrame) -> shap.Explanation:
+    """Each feature's SHAP contribution to the predicted dollar change for one row."""
     model = bundle["model"]
 
     def predict_change(X):
@@ -39,11 +47,15 @@ def load_prediction_model(model_path: str = "model.pkl") -> dict:
         return model.predict(pd.DataFrame(np.asarray(X), columns=FEATURE_COLUMNS))
 
     # The hurdle model is two forests combined non-linearly, so use SHAP's
-    # model-agnostic (permutation) explainer against a background sample.
-    bundle["explainer"] = shap.Explainer(
-        predict_change, shap.maskers.Independent(bundle["shap_background"], max_samples=100),
-        feature_names=FEATURE_COLUMNS)
-    return bundle
+    # model-agnostic (permutation) explainer against a background sample. It samples
+    # at random but applies ``seed`` only when it is built, so build one per row:
+    # the same inputs then always give the same bars. The lock stops another
+    # dashboard session from reseeding or drawing numbers halfway through.
+    with _SHAP_LOCK:
+        explainer = shap.Explainer(
+            predict_change, shap.maskers.Independent(bundle["shap_background"], max_samples=100),
+            feature_names=FEATURE_COLUMNS, seed=0)
+        return explainer(row)[0]
 
 
 def input_warnings(bundle: dict, row: pd.DataFrame) -> list[str]:
@@ -69,7 +81,7 @@ def make_prediction(bundle: dict, user_input_dict: dict) -> Prediction:
         recommended_price=float(user_input_dict["lag_unit_price"]) + price_change,
         price_change=price_change,
         change_probability=float(model.change_probability(row)[0]),
-        explanation=bundle["explainer"](row)[0],
+        explanation=explain(bundle, row),
         features=row,
         warnings=input_warnings(bundle, row),
     )
