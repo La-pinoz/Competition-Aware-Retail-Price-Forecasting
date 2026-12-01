@@ -2,7 +2,7 @@ services:
   # Dashboard: docker compose up app  ->  http://localhost:8501
   app:
     build: .
-    image: price-optimizer
+    image: price-change-recommender
     ports:
       - "8501:8501"
     restart: unless-stopped

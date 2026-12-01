@@ -43,10 +43,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build image
-        run: docker build -t price-optimizer .
+        run: docker build -t price-change-recommender .
       - name: Start container and wait for the health check
         run: |
-          docker run -d --name app -p 8501:8501 price-optimizer
+          docker run -d --name app -p 8501:8501 price-change-recommender
           for i in $(seq 1 30); do
             if curl -fsS http://localhost:8501/_stcore/health; then echo; exit 0; fi
             sleep 2

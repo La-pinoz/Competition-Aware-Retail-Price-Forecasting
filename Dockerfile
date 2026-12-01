@@ -1,7 +1,7 @@
-# Price Optimization dashboard (Streamlit).
+# Price-change recommender dashboard (Streamlit).
 #
-#   docker build -t price-optimizer .
-#   docker run --rm -p 8501:8501 price-optimizer      # http://localhost:8501
+#   docker build -t price-change-recommender .
+#   docker run --rm -p 8501:8501 price-change-recommender      # http://localhost:8501
 #
 # Or with compose:  docker compose up app
 FROM python:3.12-slim

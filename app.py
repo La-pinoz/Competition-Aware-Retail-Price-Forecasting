@@ -9,7 +9,7 @@ from src.features import CATEGORIES
 from src.paths import ROOT
 from src.predict import load_prediction_model, make_prediction
 
-st.set_page_config(page_title="Price Optimizer", layout="wide")
+st.set_page_config(page_title="Price-Change Recommender", layout="wide")
 
 
 @st.cache_resource
@@ -30,7 +30,7 @@ def metrics_table(results: dict) -> str:
 
 bundle = get_model()
 
-st.title("Price Optimization Dashboard")
+st.title("Price-Change Recommender")
 st.caption(
     "Enter last month's price and this month's competitor prices, then click "
     "**Calculate Recommended Price**. The model predicts the month-over-month "

@@ -1,5 +1,5 @@
 [project]
-name = "retail-price-optimization"
+name = "competitor-aware-price-change"
 version = "1.0.0"
 description = "Competitor-aware month-over-month price-change model with a SHAP-explained Streamlit dashboard"
 requires-python = ">=3.12"
