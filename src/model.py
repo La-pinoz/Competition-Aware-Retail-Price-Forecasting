@@ -19,10 +19,28 @@ import pandas as pd
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 
+CLIP_QUANTILE = 0.02
+
+
+def to_log_ratio(change, lag_price):
+    """Dollar price change -> log(new price / old price)."""
+    return np.log((lag_price + change) / lag_price)
+
+
+def from_log_ratio(log_ratio, lag_price):
+    """log(new price / old price) -> dollar price change."""
+    return lag_price * (np.exp(log_ratio) - 1)
+
+
+def clip_extremes(values, quantile):
+    """Pulls values beyond the quantile and (1 - quantile) points back to those limits."""
+    low, high = np.quantile(values, [quantile, 1 - quantile])
+    return np.clip(values, low, high)
+
 
 class HurdlePriceModel(BaseEstimator, RegressorMixin):
     def __init__(self, clf_min_samples_leaf=3, reg_min_samples_leaf=4, reg_max_depth=15,
-                 n_estimators=300, clip_quantile=0.02, change_eps=1e-6, random_state=42):
+                 n_estimators=300, clip_quantile=CLIP_QUANTILE, change_eps=1e-6, random_state=42):
         self.clf_min_samples_leaf = clf_min_samples_leaf
         self.reg_min_samples_leaf = reg_min_samples_leaf
         self.reg_max_depth = reg_max_depth
@@ -34,10 +52,9 @@ class HurdlePriceModel(BaseEstimator, RegressorMixin):
     def fit(self, X: pd.DataFrame, y):
         lag = X["lag_unit_price"].to_numpy(dtype=float)
         y = np.asarray(y, dtype=float)
-        log_ratio = np.log((lag + y) / lag)
+        log_ratio = to_log_ratio(y, lag)
         if self.clip_quantile:
-            lo, hi = np.quantile(log_ratio, [self.clip_quantile, 1 - self.clip_quantile])
-            log_ratio = np.clip(log_ratio, lo, hi)
+            log_ratio = clip_extremes(log_ratio, self.clip_quantile)
         changed = np.abs(y) > self.change_eps
 
         self.classifier_ = RandomForestClassifier(
@@ -62,4 +79,4 @@ class HurdlePriceModel(BaseEstimator, RegressorMixin):
     def predict(self, X) -> np.ndarray:
         """Predicted price change in dollars."""
         lag = X["lag_unit_price"].to_numpy(dtype=float)
-        return lag * (np.exp(self.predict_log_ratio(X)) - 1)
+        return from_log_ratio(self.predict_log_ratio(X), lag)

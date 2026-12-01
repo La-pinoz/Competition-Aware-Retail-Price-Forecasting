@@ -28,7 +28,7 @@ Target = monthly price change ($). Reproduce with `python -m src.train`, which w
 |---|---|---|
 | Persistence (keep last month's price) | 8.26 | **4.06** |
 | Linear regression | 8.85 | 5.94 |
-| Single random forest (original settings) | 8.09 | 4.50 |
+| Random forest (single model) | 8.09 | 4.50 |
 | **Hurdle model (deployed)** | **7.61** | 4.08 |
 
 **Holdout**: Jul–Aug 2018, 75 product-months. Too small to separate close models, so it's reported for confirmation only.
@@ -36,27 +36,29 @@ Target = monthly price change ($). Reproduce with `python -m src.train`, which w
 | Model | RMSE | MAE |
 |---|---|---|
 | Persistence | 10.25 | **3.25** |
-| Single random forest | **9.22** | 4.00 |
+| Random forest (single model) | **9.22** | 4.00 |
 | Hurdle model (deployed) | 9.69 | 3.72 |
 
 **The honest summary: the data carries only a little signal beyond "keep last month's price".**
-* **RMSE:** the hurdle model cuts walk-forward RMSE by **7.9%** versus persistence. A paired bootstrap puts the probability that this is real at 98%. It is stable across seeds (7.59 ± 0.02).
+* **RMSE:** the hurdle model cuts walk-forward RMSE by **7.9%** versus persistence. The paired bootstrap and seed checks (`reports/experiments_all.csv`) run on the winner of the experiment grid, which differs from the deployed setting only in `reg_min_samples_leaf` (2 rather than 8; walk-forward RMSE 7.60 vs 7.61). It has lower squared error than persistence in 98% of resamples, and its RMSE over 5 seeds is 7.62 ± 0.04.
 * **Where the RMSE gain comes from:** big moves. On the 64 changes of $5 or more, RMSE falls from 16.5 to 15.0 and the model calls the direction 61% of the time; persistence can't call direction at all.
-* **MAE is a tie** (4.08 vs 4.06; bootstrap 45%). On the 42% of walk-forward months with no change, the model's small predicted moves (0.72 on average) cost about what it gains elsewhere.
-* **On the holdout** it beats persistence on RMSE but not MAE. The single forest edges it on holdout RMSE, but loses clearly in walk-forward (bootstrap 98% for the hurdle model).
+* **MAE is a tie** (4.08 vs 4.06; the grid winner has lower absolute error than persistence in 35% of resamples). On the 42% of walk-forward months with no change, the model's small predicted moves (0.72 on average) cost about what it gains elsewhere.
+* **On the holdout** it beats persistence on RMSE but not MAE. The single forest edges it on holdout RMSE, but loses clearly in walk-forward (the grid winner has lower squared error than the single forest in 99% of resamples).
 * **R² on the price change is 0.12.** The ~0.99 Pearson correlation between predicted and actual *final price* holds for every model, persistence included, so it is not evidence of skill.
 * **Main drivers** (`notebooks/04`): last month's price, then where we stood against competitors (log ratios). Competitor moves helped in walk-forward but not on the small holdout. Seasonality and category barely matter.
 
 ## What was tried (`experiments/`)
-`python -m experiments.run_experiments` and `python -m experiments.tune_finalists` reproduce the search. Results are in `reports/experiments_all.csv` and `reports/experiments_stage2.csv`. Every option was selected on walk-forward scores, never on the holdout. All runs use the leak-free data. One labelled reference row shows the leaky version: a single forest scores 7.45 RMSE with the copies left in and 8.38 without.
+`python -m experiments.run_experiments` re-runs the search and writes `reports/experiments_all.csv`. Features, target and model family were chosen on walk-forward scores, never on the holdout; the deployed leaf sizes come from the grid search in `src/train.py`. The figures below are walk-forward RMSE unless marked otherwise. Every run blanks the copied competitor slots except one labelled reference row: with the copies left in, a single forest on log ratios scores 7.43 instead of 8.42.
 
 | Area | Tried | Outcome |
 |---|---|---|
-| Competitor features | dollar gaps, **log ratios**, min/mean competitor, **competitor's own monthly move** | ratios + moves best (moves: bootstrap P = 0.94 RMSE, 0.999 MAE vs no moves) |
-| Extra features | own-price history and mean reversion, last month's demand, calendar counts, listing attributes, competitor review scores, all combined | small or negative effects; "all combined" overfit |
-| Rows | drop vs keep months after a gap (with a gap-length feature) | about the same; dropping kept "last month" meaningful |
-| Target | dollar change, % change, **log ratio**; with and without 2% clipping | log ratio + clipping best |
-| Models | linear, ridge, Huber, random forest variants, MAE-loss forest, extra trees, gradient boosting (Huber / MAE loss), hist-GB, shrinkage toward zero, **hurdle**, averaged ensembles | hurdle best; extra trees on log ratios close second; no model beat persistence on MAE |
+| Competitor features (single forest) | dollar gaps, **log ratios** with and without min/mean competitor, **competitor's own monthly move** | dollar gaps 8.46, log ratios 8.42 (8.47 without min/mean), log ratios + moves **8.09**. In the hurdle model (grid winner), adding moves lowered squared error in 98% of bootstrap resamples and absolute error in over 99.9% |
+| Extra features (single forest) | own-price history and mean reversion, last month's demand, calendar counts, listing attributes, competitor review scores, all combined | each added to log ratios without moves: 8.36–8.43 against 8.42, so little or no effect. All of them plus moves: 8.41, which loses the gain from moves |
+| Rows (single forest) | also training on months that follow a gap, with the gap length as a feature; scored on the same rows | helped in walk-forward (7.85 vs 8.09), about the same on the holdout (9.26 vs 9.22). Not adopted: "last month" stays the previous calendar month, which is what the dashboard asks for |
+| Target (random forest, extra trees, Huber boosting) | dollar change, % change, **log ratio**; with and without 2% clipping | log ratio + clipping was best for the random forest (7.78) and extra trees (7.85), just ahead of % change + clipping (7.79, 7.90). All six Huber boosting variants scored 8.11–8.30 |
+| Models (all on the clipped log ratio) | linear, ridge, Huber, random forest variants including MAE loss, extra trees, gradient boosting (Huber / MAE loss), hist-GB, **hurdle** | untuned hurdle and the MAE-loss forest tie at 7.64; the other forests and extra trees score 7.71–7.85; persistence 8.26. On MAE, only gradient boosting with MAE loss beat persistence (3.97 vs 4.06, with RMSE 7.85) |
+| Hurdle settings | classifier and regressor leaf sizes, with and without clipping | clipping helped at every leaf setting (7.60–7.64 with it, 7.71–7.77 without). Leaf sizes mattered less than the random seed |
+| Rejected earlier | shrinking predictions toward zero, an all-or-nothing hurdle (full change or none), averaged hurdle + boosting ensembles | not adopted. The current script doesn't re-run them; their code and results are in the git history |
 
 ## Quick start
 
@@ -94,16 +96,16 @@ streamlit run app.py
 ├── data/
 │   └── retail_price.csv              # Raw dataset
 ├── experiments/
-│   ├── run_experiments.py            # Feature / model / target search (walk-forward)
-│   └── tune_finalists.py             # Tuning, seed stability, paired bootstrap
+│   └── run_experiments.py            # Feature / target / model search, bootstrap, seed stability
 ├── notebooks/
 │   ├── 01_eda.ipynb                  # Exploratory data analysis
 │   └── 04_interpretation.ipynb       # SHAP + permutation importance for the deployed model
 ├── reports/                          # metrics.json, experiment results, interpretation plots
 ├── src/
-│   ├── features.py                   # Single source of truth for features (train + inference)
+│   ├── features.py                   # Single source of truth for features (train, inference, experiments)
 │   ├── model.py                      # HurdlePriceModel
-│   ├── train.py                      # Tuning, walk-forward + holdout evaluation; writes model.pkl
+│   ├── evaluate.py                   # Walk-forward and holdout evaluation, metrics, baselines
+│   ├── train.py                      # Tuning, evaluation report; writes model.pkl
 │   └── predict.py                    # Inference, SHAP, out-of-range input warnings
 ├── tests/                            # pytest: leakage guards, parity, model, inference, dashboard
 ├── .github/workflows/ci.yml          # Lint, tests, reproducibility check, Docker build + health check

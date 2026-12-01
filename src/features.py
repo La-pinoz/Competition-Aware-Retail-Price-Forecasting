@@ -84,12 +84,14 @@ def mask_own_listing_copies(raw: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
-def engineer_lag_features(df: pd.DataFrame) -> pd.DataFrame:
+def engineer_lag_features(df: pd.DataFrame, consecutive_only: bool = True) -> pd.DataFrame:
     """Adds last month's own price and freight, and each competitor's last price, per product.
 
     Rows whose previous observation is not exactly the previous calendar month
     get NaN lags (the product skipped months), so "lag" always means
     "previous month", matching what the dashboard asks the user for.
+    consecutive_only=False (experiments only) takes the previous observation
+    however old it is.
     """
     df = df.copy()
     if not pd.api.types.is_datetime64_any_dtype(df["month_year"]):
@@ -98,12 +100,15 @@ def engineer_lag_features(df: pd.DataFrame) -> pd.DataFrame:
     df = df.sort_values(["product_id", "month_year"])
     grouped = df.groupby("product_id")
     prev_date = grouped["month_year"].shift(1)
-    consecutive = prev_date == (df["month_year"] - pd.DateOffset(months=1))
+    if consecutive_only:
+        usable = prev_date == (df["month_year"] - pd.DateOffset(months=1))
+    else:
+        usable = prev_date.notna()
 
-    df["lag_unit_price"] = grouped["unit_price"].shift(1).where(consecutive)
-    df["lag_freight_price"] = grouped["freight_price"].shift(1).where(consecutive)
+    df["lag_unit_price"] = grouped["unit_price"].shift(1).where(usable)
+    df["lag_freight_price"] = grouped["freight_price"].shift(1).where(usable)
     for i in COMPETITORS:
-        df[f"lag_comp_{i}"] = grouped[f"comp_{i}"].shift(1).where(consecutive)
+        df[f"lag_comp_{i}"] = grouped[f"comp_{i}"].shift(1).where(usable)
     return df
 
 
@@ -151,28 +156,69 @@ def encode_categories(df: pd.DataFrame, category_col: str = "product_category_na
             df[f"cat_{category}"] = (df[category_col] == category).astype(int)
     return df
 
+def engineer_candidate_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds the columns that experiments/ compares but the deployed model doesn't use.
+
+    Expects the output of engineer_lag_features (sorted by product, then month).
+    The other candidates (calendar counts, listing attributes) are raw columns.
+    """
+    df = df.copy()
+    grouped = df.groupby("product_id")
+    lag = df["lag_unit_price"]
+
+    prev_date = grouped["month_year"].shift(1)
+    df["months_since_last"] = ((df["month_year"].dt.year - prev_date.dt.year) * 12
+                               + df["month_year"].dt.month - prev_date.dt.month)
+
+    for i in COMPETITORS:
+        df[f"comp{i}_gap"] = lag - df[f"comp_{i}"]  # dollars, unlike comp{i}_logratio
+        df[f"ps{i}_gap"] = df["product_score"] - df[f"ps{i}"]
+
+    # Own-price history: the latest price move, and the distance from the product's average so far
+    df["prev_change_pct"] = lag / grouped["unit_price"].shift(2) - 1
+    df["prev_changed"] = (df["prev_change_pct"].abs() > 1e-9).astype(float)
+    past_mean = grouped["unit_price"].transform(lambda s: s.shift(1).expanding().mean())
+    df["lag_vs_hist"] = np.log(lag / past_mean)
+
+    # Last month's demand
+    df["lag_log_qty"] = np.log1p(grouped["qty"].shift(1))
+    df["lag_customers"] = grouped["customers"].shift(1)
+    return df
+
 # --------------------------------------------------------------------------
 # Pipelines
 # --------------------------------------------------------------------------
 
 
-def preprocess_training_data(raw: pd.DataFrame) -> pd.DataFrame:
-    """Raw Kaggle rows -> model-ready rows (features, target, id and date).
+def build_candidate_features(raw: pd.DataFrame, consecutive_only: bool = True,
+                             mask_copies: bool = True) -> pd.DataFrame:
+    """Raw Kaggle rows -> every column experiments/ can choose from, plus the target.
 
-    Drops each product's first month and any month that follows a gap,
-    since those have no previous-month price to anchor on. Competitor slots
-    that copy our own row are blanked first (see mask_own_listing_copies).
+    The defaults give the rows the deployed model trains on: months that follow
+    the previous calendar month, with competitor slots that copy our own row
+    blanked (see mask_own_listing_copies).
+
+    The two flags are for experiments only. consecutive_only=False also keeps
+    months that follow a gap in a product's history. mask_copies=False
+    deliberately reproduces the leaky setup.
     """
-    df = engineer_lag_features(mask_own_listing_copies(raw))
+    df = mask_own_listing_copies(raw) if mask_copies else raw
+    df = engineer_lag_features(df, consecutive_only)
     df = engineer_competitor_features(df)
     df = engineer_temporal_features(df, date_col="month_year")
     df = encode_categories(df, category_col="product_category_name")
+    df = engineer_candidate_features(df)
 
+    # Without a previous price there is nothing to anchor the change on
     df = df.dropna(subset=["lag_unit_price", "lag_freight_price"])
     df[TARGET_COLUMN] = df["unit_price"] - df["lag_unit_price"]
+    return df.sort_values(["month_year", "product_id"]).reset_index(drop=True)
 
+
+def preprocess_training_data(raw: pd.DataFrame) -> pd.DataFrame:
+    """Raw Kaggle rows -> model-ready rows (features, target, id and date)."""
     keep = ["product_id", "month_year", "unit_price"] + FEATURE_COLUMNS + [TARGET_COLUMN]
-    return df[keep].sort_values(["month_year", "product_id"]).reset_index(drop=True)
+    return build_candidate_features(raw)[keep]
 
 
 def preprocess_inference_data(input_dict: dict) -> pd.DataFrame:

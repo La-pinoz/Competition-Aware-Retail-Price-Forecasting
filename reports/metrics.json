@@ -26,7 +26,7 @@
       "r2": -0.18948244224348665,
       "pearson_final_price": 0.9932065236526142
     },
-    "previous model (single random forest)": {
+    "random forest": {
       "rmse": 8.092380305878251,
       "mae": 4.500126805978954,
       "r2": 0.00603695429095108,
@@ -52,7 +52,7 @@
       "r2": 0.01987303213255942,
       "pearson_final_price": 0.9899489407176167
     },
-    "previous model (single random forest)": {
+    "random forest": {
       "rmse": 9.220776026627503,
       "mae": 3.9958438256203204,
       "r2": 0.1803569255422265,

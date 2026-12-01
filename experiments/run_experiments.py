@@ -1,16 +1,25 @@
-"""Model / preprocessing / target experiments for the price-change model.
+"""Feature, model and target experiments for the price-change model.
+
+Run from the project root (writes reports/experiments_all.csv):
+    python -m experiments.run_experiments
 
 Selection protocol (to avoid tuning on the small holdout):
-  * Walk-forward validation: for each month Jan–Jun 2018, train on every earlier
-    month and predict that month. Pooled predictions (~260 rows) are scored.
-  * The Jul–Aug 2018 holdout is scored too, but only to *confirm* a choice made
-    on walk-forward results, never to make it.
+  * Features, target and model family are chosen on walk-forward scores: each
+    month of Jan–Jun 2018 is predicted by a model trained on all earlier months.
+  * The Jul–Aug 2018 holdout is scored too, but only to confirm a choice,
+    never to make it.
+  * The deployed leaf sizes are not taken from here: src/train.py picks them
+    with its own cross-validated grid search.
 
-Run from the project root:
-    python -m experiments.run_experiments            # all stages
-    python -m experiments.run_experiments --stage features
+Stages:
+  1. feature sets, all with the same single random forest on the dollar change
+  2. model families on the deployed features, all with the hurdle model's target
+     (log ratio, extreme moves clipped), so that only the model differs
+  3. target transform x clipping
+  4. hurdle model grid; the setting with the lowest walk-forward RMSE is the "winner"
+  5. paired bootstrap of the winner against reference models
+  6. seed stability of the winner
 """
-import argparse
 import warnings
 from pathlib import Path
 
@@ -21,292 +30,270 @@ from sklearn.ensemble import (
     ExtraTreesRegressor,
     GradientBoostingRegressor,
     HistGradientBoostingRegressor,
-    RandomForestClassifier,
     RandomForestRegressor,
 )
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import HuberRegressor, LinearRegression, Ridge
+from sklearn.model_selection import ParameterGrid
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from src.features import mask_own_listing_copies
+from src.evaluate import (
+    HOLDOUT_START,
+    WALK_FORWARD_MONTHS,
+    Persistence,
+    holdout_predictions,
+    paired_bootstrap,
+    regression_metrics,
+    single_rf,
+    walk_forward_predictions,
+)
+from src.features import CAT_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, build_candidate_features
+from src.model import CLIP_QUANTILE, HurdlePriceModel, clip_extremes, from_log_ratio, to_log_ratio
+from src.train import PARAM_GRID
 
-warnings.filterwarnings("ignore")
 ROOT = Path(__file__).resolve().parents[1]
-DATE_FORMAT = "%d-%m-%Y"
-WF_MONTHS = pd.date_range("2018-01-01", "2018-06-01", freq="MS")
-HOLDOUT_START = pd.Timestamp("2018-07-01")
-CATS = ["computers_accessories", "consoles_games", "cool_stuff", "furniture_decor",
-        "garden_tools", "health_beauty", "perfumery", "watches_gifts"]
+SEEDS = range(5)
 
-# --------------------------------------------------------------------------
-# Feature frame: every column here is knowable before the month is priced
-# --------------------------------------------------------------------------
+# scikit-learn 1.9.1 sometimes raises this from inside its own parallel forests, hundreds of
+# times per run. The results are the same with or without it. All other warnings still show.
+warnings.filterwarnings("ignore", message=r"`sklearn\.utils\.parallel\.delayed` should be used",
+                        category=UserWarning)
 
+# Feature sets, built from named groups of columns
+PRODUCT_AND_PRICE = ["product_weight_g", "product_score", "lag_unit_price"]
+FREIGHT_TIME_CATEGORY = ["fp1_gap", "fp2_gap", "fp3_gap",
+                         "month_sin", "month_cos", "months_since_start", *CAT_COLUMNS]
 
-def build_frame(raw: pd.DataFrame, consecutive_only: bool = True, mask_copies: bool = True) -> pd.DataFrame:
-    # mask_copies=False reproduces the leaky setup (competitor slots that copy our own row)
-    df = mask_own_listing_copies(raw) if mask_copies else raw.copy()
-    df["month_year"] = pd.to_datetime(df["month_year"], format=DATE_FORMAT)
-    df = df.sort_values(["product_id", "month_year"]).reset_index(drop=True)
-    g = df.groupby("product_id")
+DOLLAR_GAPS = ["comp1_gap", "comp2_gap", "comp3_gap"]
+LOG_RATIOS = ["comp1_logratio", "comp2_logratio", "comp3_logratio"]
+MIN_MEAN_RATIOS = ["comp_min_logratio", "comp_mean_logratio"]
+COMPETITOR_MOVES = ["comp1_moved", "comp2_moved", "comp3_moved"]
 
-    prev_date = g["month_year"].shift(1)
-    df["months_since_last"] = ((df["month_year"].dt.year - prev_date.dt.year) * 12
-                               + df["month_year"].dt.month - prev_date.dt.month)
-    for col in ["unit_price", "freight_price", "qty", "customers", "comp_1", "comp_2", "comp_3"]:
-        df[f"lag_{col}"] = g[col].shift(1)
-    df["lag2_unit_price"] = g["unit_price"].shift(2)
-
-    lag = df["lag_unit_price"]
-    comps = df[["comp_1", "comp_2", "comp_3"]]
-    for i in (1, 2, 3):
-        df[f"comp{i}_gap"] = lag - df[f"comp_{i}"]
-        df[f"fp{i}_gap"] = df["lag_freight_price"] - df[f"fp{i}"]
-        df[f"comp{i}_logratio"] = np.log(lag / df[f"comp_{i}"])
-        df[f"comp{i}_moved"] = np.log(df[f"comp_{i}"] / df[f"lag_comp_{i}"])  # competitor's own change
-        df[f"ps{i}_gap"] = df["product_score"] - df[f"ps{i}"]
-    df["comp_min_logratio"] = np.log(lag / comps.min(axis=1))
-    df["comp_mean_logratio"] = np.log(lag / comps.mean(axis=1))
-    df["comp_min_gap"] = lag - comps.min(axis=1)
-    df["prev_change_pct"] = lag / df["lag2_unit_price"] - 1
-    df["prev_changed"] = (df["prev_change_pct"].abs() > 1e-9).astype(float)
-    # mean reversion: last price vs the product's own history up to last month
-    df["hist_mean_price"] = g["unit_price"].transform(lambda s: s.shift(1).expanding().mean())
-    df["lag_vs_hist"] = np.log(lag / df["hist_mean_price"])
-    df["lag_log_qty"] = np.log1p(df["lag_qty"])
-
-    m, y = df["month_year"].dt.month, df["month_year"].dt.year
-    df["month_sin"], df["month_cos"] = np.sin(2 * np.pi * m / 12), np.cos(2 * np.pi * m / 12)
-    df["months_since_start"] = (y - 2017) * 12 + (m - 1)
-    for c in CATS:
-        df[f"cat_{c}"] = (df["product_category_name"] == c).astype(int)
-
-    df = df.dropna(subset=["lag_unit_price", "lag_freight_price"])
-    if consecutive_only:
-        df = df[df["months_since_last"] == 1]
-    df["price_diff"] = df["unit_price"] - df["lag_unit_price"]
-    return df.sort_values(["month_year", "product_id"]).reset_index(drop=True)
-
-
-CAT_COLS = [f"cat_{c}" for c in CATS]
-TIME = ["month_sin", "month_cos", "months_since_start"]
-BASE = (["product_weight_g", "product_score", "lag_unit_price"]
-        + [f"comp{i}_gap" for i in (1, 2, 3)] + [f"fp{i}_gap" for i in (1, 2, 3)] + TIME + CAT_COLS)
-RATIO = (["product_weight_g", "product_score", "lag_unit_price"]
-         + [f"comp{i}_logratio" for i in (1, 2, 3)] + ["comp_min_logratio", "comp_mean_logratio"]
-         + [f"fp{i}_gap" for i in (1, 2, 3)] + TIME + CAT_COLS)
-MOVES = [f"comp{i}_moved" for i in (1, 2, 3)]
-HISTORY = ["prev_change_pct", "prev_changed", "lag_vs_hist"]
+PRICE_HISTORY = ["prev_change_pct", "prev_changed", "lag_vs_hist"]
 DEMAND = ["lag_log_qty", "lag_customers"]
 CALENDAR = ["weekday", "weekend", "holiday"]
-PRODUCT = ["product_name_lenght", "product_description_lenght", "product_photos_qty", "volume"]
-SCORES = [f"ps{i}_gap" for i in (1, 2, 3)]
+LISTING = ["product_name_lenght", "product_description_lenght", "product_photos_qty", "volume"]
+REVIEW_SCORES = ["ps1_gap", "ps2_gap", "ps3_gap"]
+
+RATIO_SET = PRODUCT_AND_PRICE + LOG_RATIOS + MIN_MEAN_RATIOS + FREIGHT_TIME_CATEGORY
 
 FEATURE_SETS = {
-    "base (current)": BASE,
-    "base - cats/time": [c for c in BASE if c not in CAT_COLS + TIME],
-    "ratio": RATIO,
-    "base+ratio": BASE + RATIO[3:8],
-    "ratio+moves": RATIO + MOVES,
-    "ratio+history": RATIO + HISTORY,
-    "ratio+demand": RATIO + DEMAND,
-    "ratio+calendar": RATIO + CALENDAR,
-    "ratio+product": RATIO + PRODUCT,
-    "ratio+scores": RATIO + SCORES,
-    "ratio+all": RATIO + MOVES + HISTORY + DEMAND + CALENDAR + PRODUCT + SCORES,
-    "compact": ["lag_unit_price", "comp_min_logratio", "comp_mean_logratio",
-                "comp1_logratio", "comp2_logratio", "comp3_logratio", "lag_vs_hist",
-                "cat_watches_gifts"],
+    "dollar gaps": PRODUCT_AND_PRICE + DOLLAR_GAPS + FREIGHT_TIME_CATEGORY,
+    "log ratios, no min/mean": PRODUCT_AND_PRICE + LOG_RATIOS + FREIGHT_TIME_CATEGORY,
+    "log ratios": RATIO_SET,
+    "log ratios + moves (deployed)": FEATURE_COLUMNS,
+    "log ratios + price history": RATIO_SET + PRICE_HISTORY,
+    "log ratios + demand": RATIO_SET + DEMAND,
+    "log ratios + calendar": RATIO_SET + CALENDAR,
+    "log ratios + listing": RATIO_SET + LISTING,
+    "log ratios + review scores": RATIO_SET + REVIEW_SCORES,
+    "log ratios + all of the above": (RATIO_SET + COMPETITOR_MOVES + PRICE_HISTORY + DEMAND
+                                      + CALENDAR + LISTING + REVIEW_SCORES),
 }
 
-# --------------------------------------------------------------------------
-# Targets: model a transformed target, always score on the price_diff scale
-# --------------------------------------------------------------------------
+# Targets: name -> (dollar change to what the model learns, model output back to dollars)
 TARGETS = {
-    "diff": (lambda d: d["price_diff"], lambda p, d: p),
-    "pct": (lambda d: d["price_diff"] / d["lag_unit_price"], lambda p, d: p * d["lag_unit_price"]),
-    "logratio": (lambda d: np.log(d["unit_price"] / d["lag_unit_price"]),
-                 lambda p, d: d["lag_unit_price"] * (np.exp(p) - 1)),
+    "dollar change": (lambda change, lag: change,
+                      lambda output, lag: output),
+    "% change": (lambda change, lag: change / lag,
+                 lambda output, lag: output * lag),
+    "log ratio": (to_log_ratio, from_log_ratio),
 }
 
-# --------------------------------------------------------------------------
-# Models
-# --------------------------------------------------------------------------
 
+class TransformedTarget(BaseEstimator, RegressorMixin):
+    """Trains ``model`` on a transformed price change and predicts in dollars.
 
-class Persistence(BaseEstimator, RegressorMixin):
-    def fit(self, X, y):
-        return self
-
-    def predict(self, X):
-        return np.zeros(len(X))
-
-
-class Hurdle(BaseEstimator, RegressorMixin):
-    """P(price changes) from a classifier x size of change from a regressor trained on changes.
-
-    mode="expected": p * size (MSE-optimal); mode="gate": size if p > threshold else 0 (MAE-friendly).
+    clip_quantile clips extreme values of the transformed training target.
     """
 
-    def __init__(self, regressor=None, mode="expected", threshold=0.5, eps=1e-6):
-        self.regressor, self.mode, self.threshold, self.eps = regressor, mode, threshold, eps
+    def __init__(self, model, target="log ratio", clip_quantile=CLIP_QUANTILE):
+        self.model = model
+        self.target = target
+        self.clip_quantile = clip_quantile
 
     def fit(self, X, y):
-        changed = np.abs(np.asarray(y)) > self.eps
-        self.clf_ = RandomForestClassifier(n_estimators=300, min_samples_leaf=3, random_state=0,
-                                           n_jobs=-1).fit(X, changed)
-        self.reg_ = clone(self.regressor).fit(X[changed], np.asarray(y)[changed])
+        to_target, _ = TARGETS[self.target]
+        values = to_target(np.asarray(y, dtype=float), X["lag_unit_price"].to_numpy(float))
+        if self.clip_quantile:
+            values = clip_extremes(values, self.clip_quantile)
+        self.model_ = clone(self.model).fit(X, values)
         return self
 
     def predict(self, X):
-        p = self.clf_.predict_proba(X)[:, list(self.clf_.classes_).index(True)]
-        size = self.reg_.predict(X)
-        return p * size if self.mode == "expected" else np.where(p > self.threshold, size, 0.0)
-
-
-class Shrunk(BaseEstimator, RegressorMixin):
-    """Scales predictions toward zero (the strong 'no change' prior)."""
-
-    def __init__(self, base=None, alpha=0.5):
-        self.base, self.alpha = base, alpha
-
-    def fit(self, X, y):
-        self.base_ = clone(self.base).fit(X, y)
-        return self
-
-    def predict(self, X):
-        return self.alpha * self.base_.predict(X)
+        _, to_dollars = TARGETS[self.target]
+        return to_dollars(self.model_.predict(X), X["lag_unit_price"].to_numpy(float))
 
 
 def impute(model):
-    """For models without native NaN support (blanked competitor slots)."""
+    """For models that can't take NaN (the blanked competitor slots)."""
     return make_pipeline(SimpleImputer(strategy="median", add_indicator=True), model)
 
 
-def rf(**kw):
-    params = {"n_estimators": 300, "max_depth": 15, "min_samples_leaf": 4} | kw
-    return RandomForestRegressor(random_state=42, n_jobs=-1, **params)
+def forest(**params):
+    return RandomForestRegressor(max_depth=15, random_state=42, n_jobs=-1, **params)
 
 
-MODELS = {
-    "persistence": lambda: Persistence(),
-    "linear": lambda: impute(make_pipeline(StandardScaler(), LinearRegression())),
-    "ridge": lambda: impute(make_pipeline(StandardScaler(), Ridge(alpha=10))),
-    "huber": lambda: impute(make_pipeline(StandardScaler(),
-                                          HuberRegressor(epsilon=1.35, alpha=1e-3, max_iter=2000))),
-    "rf (current)": lambda: rf(),
-    "rf leaf8": lambda: rf(min_samples_leaf=8, max_features=0.5),
-    "rf abs-loss": lambda: rf(criterion="absolute_error", n_estimators=150),
-    "extra trees": lambda: ExtraTreesRegressor(n_estimators=400, min_samples_leaf=4, max_features=0.7,
-                                               random_state=42, n_jobs=-1),
-    "gbr huber": lambda: impute(GradientBoostingRegressor(loss="huber", n_estimators=300, learning_rate=0.03,
-                                                          max_depth=3, subsample=0.8, random_state=42)),
-    "gbr abs": lambda: impute(GradientBoostingRegressor(loss="absolute_error", n_estimators=300,
-                                                        learning_rate=0.03, max_depth=3, subsample=0.8,
-                                                        random_state=42)),
-    "histgb": lambda: HistGradientBoostingRegressor(max_iter=300, learning_rate=0.03, max_depth=4,
-                                                    min_samples_leaf=10, l2_regularization=1.0,
-                                                    random_state=42),
-    "hurdle rf expected": lambda: Hurdle(rf(min_samples_leaf=3), "expected"),
-    "hurdle rf gate": lambda: Hurdle(rf(min_samples_leaf=3), "gate"),
-    "rf shrink 0.5": lambda: Shrunk(rf(), 0.5),
+def extra_trees(min_samples_leaf=4):
+    return ExtraTreesRegressor(n_estimators=400, min_samples_leaf=min_samples_leaf, max_features=0.7,
+                               random_state=42, n_jobs=-1)
+
+
+def boosting(loss):
+    return impute(GradientBoostingRegressor(loss=loss, n_estimators=300, learning_rate=0.03,
+                                            max_depth=3, subsample=0.8, random_state=42))
+
+
+MODEL_FAMILIES = {
+    "linear regression": impute(make_pipeline(StandardScaler(), LinearRegression())),
+    "ridge": impute(make_pipeline(StandardScaler(), Ridge(alpha=10))),
+    "Huber regression": impute(make_pipeline(
+        StandardScaler(), HuberRegressor(epsilon=1.35, alpha=1e-3, max_iter=2000))),
+    "random forest": single_rf(),
+    "random forest, bigger leaves": forest(n_estimators=300, min_samples_leaf=8, max_features=0.5),
+    "random forest, MAE loss": forest(n_estimators=150, min_samples_leaf=4, criterion="absolute_error"),
+    "extra trees": extra_trees(),
+    "extra trees, bigger leaves": extra_trees(min_samples_leaf=8),
+    "gradient boosting, Huber loss": boosting("huber"),
+    "gradient boosting, MAE loss": boosting("absolute_error"),
+    "hist gradient boosting": HistGradientBoostingRegressor(
+        max_iter=300, learning_rate=0.03, max_depth=4, min_samples_leaf=10, l2_regularization=1.0,
+        random_state=42),
 }
+MODELS_FOR_TARGET_STAGE = ["random forest", "extra trees", "gradient boosting, Huber loss"]
 
-# --------------------------------------------------------------------------
-# Evaluation
-# --------------------------------------------------------------------------
+# The stages. Each one produces a list of result rows.
 
 
-def score(y, p):
-    y, p = np.asarray(y), np.asarray(p)
-    big = np.abs(y) >= 5
-    return {
-        "rmse": float(np.sqrt(np.mean((y - p) ** 2))),
-        "mae": float(np.mean(np.abs(y - p))),
-        # did we call the direction of real moves (|change| >= $5)?
-        "dir_acc_big": float(np.mean(np.sign(p[big]) == np.sign(y[big]))) if big.any() else np.nan,
+def score(df, features, model) -> dict:
+    """Walk-forward errors (used to choose) and holdout errors (used to confirm).
+
+    Only months that follow the previous calendar month are scored, so a setup
+    that also trains on gap rows is compared on the same test rows as the rest.
+    """
+    splits = (("wf", walk_forward_predictions, df["month_year"].isin(WALK_FORWARD_MONTHS)),
+              ("ho", holdout_predictions, df["month_year"] >= HOLDOUT_START))
+    errors = {}
+    for prefix, predict, test_rows in splits:
+        y, pred, lag = predict(df, features, model)
+        # The row filter below is only valid if predictions come back in the frame's row order
+        assert np.array_equal(y, df.loc[test_rows, TARGET_COLUMN]), "frame must be sorted by month"
+        scored = (df.loc[test_rows, "months_since_last"] == 1).to_numpy()
+        metrics = regression_metrics(y[scored], pred[scored], lag[scored])
+        errors |= {f"{prefix}_rmse": metrics["rmse"], f"{prefix}_mae": metrics["mae"]}
+    return errors
+
+
+def feature_set_stage(raw, df) -> list[dict]:
+    def row(label, frame, features):
+        return {"features": label, "model": "random forest", "target": "dollar change",
+                **score(frame, features, single_rf())}
+
+    rows = [row(label, df, features) for label, features in FEATURE_SETS.items()]
+
+    # Also train on months that follow a gap, telling the model how long the gap was
+    with_gaps = build_candidate_features(raw, consecutive_only=False)
+    rows.append(row("deployed + gap rows and gap length", with_gaps,
+                    FEATURE_COLUMNS + ["months_since_last"]))
+
+    # For reference only: without blanking own-listing copies, the features leak this month's price
+    leaky = build_candidate_features(raw, mask_copies=False)
+    rows.append(row("log ratios, LEAKY (copies not masked)", leaky, RATIO_SET))
+
+    rows.append({"features": "-", "model": "persistence", **score(df, FEATURE_COLUMNS, Persistence())})
+    return rows
+
+
+def model_family_stage(df) -> list[dict]:
+    rows = [{"model": name, "target": "log ratio", "clip": CLIP_QUANTILE,
+             **score(df, FEATURE_COLUMNS, TransformedTarget(model))}
+            for name, model in MODEL_FAMILIES.items()]
+    # The hurdle model transforms and clips the target itself
+    rows.append({"model": "hurdle model", "target": "log ratio", "clip": CLIP_QUANTILE,
+                 **score(df, FEATURE_COLUMNS, HurdlePriceModel(clip_quantile=CLIP_QUANTILE))})
+    rows.append({"model": "persistence", **score(df, FEATURE_COLUMNS, Persistence())})
+    return rows
+
+
+def target_stage(df) -> list[dict]:
+    # The hurdle model is built around the log ratio; its clipping is compared in the next stage
+    return [{"model": name, "target": target, "clip": clip,
+             **score(df, FEATURE_COLUMNS, TransformedTarget(MODEL_FAMILIES[name], target, clip))}
+            for name in MODELS_FOR_TARGET_STAGE
+            for target in TARGETS
+            for clip in (None, CLIP_QUANTILE)]
+
+
+def hurdle_labels(params: dict) -> dict:
+    """The result columns that identify one hurdle setting."""
+    leaf_sizes = {name: value for name, value in params.items() if name != "clip_quantile"}
+    return {"model": "hurdle model", "target": "log ratio", "clip": params["clip_quantile"], **leaf_sizes}
+
+
+def hurdle_grid_stage(df) -> tuple[list[dict], dict]:
+    """Returns the result rows and the parameters with the lowest walk-forward RMSE."""
+    grid = list(ParameterGrid({**PARAM_GRID, "clip_quantile": [None, CLIP_QUANTILE]}))
+    rows = [{**hurdle_labels(params), **score(df, FEATURE_COLUMNS, HurdlePriceModel(**params))}
+            for params in grid]
+    best = min(range(len(grid)), key=lambda i: rows[i]["wf_rmse"])
+    return rows, grid[best]
+
+
+def bootstrap_stage(df, winner: dict) -> list[dict]:
+    y, pred, _ = walk_forward_predictions(df, FEATURE_COLUMNS, HurdlePriceModel(**winner))
+    references = {
+        "persistence": (FEATURE_COLUMNS, Persistence()),
+        "random forest": (FEATURE_COLUMNS, single_rf()),
+        "winner without competitor moves": (RATIO_SET, HurdlePriceModel(**winner)),
     }
+    rows = []
+    for name, (features, model) in references.items():
+        _, reference_pred, _ = walk_forward_predictions(df, features, model)
+        rows.append({**hurdle_labels(winner), "compared_with": name,
+                     **paired_bootstrap(y, pred, reference_pred)})
+    return rows
 
 
-def evaluate(df, features, model_factory, target="diff", clip=None):
-    to_t, from_t = TARGETS[target]
-
-    def fit_predict(train, test):
-        yt = to_t(train)
-        if clip is not None:  # winsorize extreme moves in the training target only
-            lo, hi = yt.quantile([clip, 1 - clip])
-            yt = yt.clip(lo, hi)
-        model = model_factory().fit(train[features], yt)
-        return from_t(model.predict(test[features]), test)
-
-    wf_y, wf_p = [], []
-    for month in WF_MONTHS:
-        train, test = df[df["month_year"] < month], df[df["month_year"] == month]
-        wf_y.append(test["price_diff"].values)
-        wf_p.append(np.asarray(fit_predict(train, test)))
-    train, test = df[df["month_year"] < HOLDOUT_START], df[df["month_year"] >= HOLDOUT_START]
-    ho = score(test["price_diff"], fit_predict(train, test))
-    wf = score(np.concatenate(wf_y), np.concatenate(wf_p))
-    return {"wf_rmse": wf["rmse"], "wf_mae": wf["mae"], "wf_dir": wf["dir_acc_big"],
-            "ho_rmse": ho["rmse"], "ho_mae": ho["mae"], "ho_dir": ho["dir_acc_big"]}
+def seed_stage(df, winner: dict) -> list[dict]:
+    rows = [{**hurdle_labels(winner), "seed": seed,
+             **score(df, FEATURE_COLUMNS, HurdlePriceModel(**winner, random_state=seed))}
+            for seed in SEEDS]
+    errors = pd.DataFrame(rows)[["wf_rmse", "wf_mae", "ho_rmse", "ho_mae"]]
+    rows.append({**hurdle_labels(winner), "seed": "mean", **errors.mean().to_dict()})
+    # population standard deviation over the seeds
+    rows.append({**hurdle_labels(winner), "seed": "std", **errors.std(ddof=0).to_dict()})
+    return rows
 
 
-def run(rows, name):
-    out = pd.DataFrame(rows).round(3)
-    print(f"\n=== {name} ===")
-    print(out.sort_values("wf_rmse").to_string(index=False))
-    return out.assign(stage=name)
+def report(stage: str, rows: list[dict], sort_by: str | None = "wf_rmse") -> pd.DataFrame:
+    """Prints one stage's results (best first, if sort_by is given) and labels them for the CSV."""
+    table = pd.DataFrame(rows).round(3)
+    print(f"\n=== {stage} ===")
+    ordered = table.sort_values(sort_by) if sort_by else table
+    print(ordered.to_string(index=False), flush=True)
+    table.insert(0, "stage", stage)
+    return table
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--stage", default="all")
-    args = parser.parse_args()
     raw = pd.read_csv(ROOT / "data" / "retail_price.csv")
-    df = build_frame(raw)
-    print(f"rows {len(df)} | walk-forward rows {df['month_year'].isin(WF_MONTHS).sum()} "
-          f"| holdout rows {(df['month_year'] >= HOLDOUT_START).sum()}")
-    results = []
-    stages = args.stage.split(",")
+    df = build_candidate_features(raw)
 
-    if args.stage == "all" or "features" in stages:
-        rows = [{"features": k, "model": "rf (current)", **evaluate(df, v, MODELS["rf (current)"])}
-                for k, v in FEATURE_SETS.items()]
-        rows.append({"features": "persistence", "model": "-", **evaluate(df, BASE, MODELS["persistence"])})
-        # keep rows after a gap, with months_since_last as a feature
-        df_all = build_frame(raw, consecutive_only=False)
-        rows.append({"features": "base + keep gap rows", "model": "rf (current)",
-                     **evaluate(df_all, BASE + ["months_since_last"], MODELS["rf (current)"])})
-        # for reference only: the same features without blanking own-listing copies (leaky)
-        df_leaky = build_frame(raw, mask_copies=False)
-        rows.append({"features": "ratio, LEAKY (copies not masked)", "model": "rf (current)",
-                     **evaluate(df_leaky, RATIO, MODELS["rf (current)"])})
-        results.append(run(rows, "features (model = current RF)"))
+    tables = [
+        report("1 feature sets", feature_set_stage(raw, df)),
+        report("2 model families", model_family_stage(df)),
+        report("3 target and clipping", target_stage(df)),
+    ]
+    grid_rows, winner = hurdle_grid_stage(df)
+    tables.append(report("4 hurdle grid", grid_rows))
+    print(f"\nWinner on walk-forward RMSE: {winner}")
+    tables.append(report("5 paired bootstrap", bootstrap_stage(df, winner), sort_by=None))
+    tables.append(report("6 seed stability", seed_stage(df, winner), sort_by=None))
 
-    if args.stage == "all" or "models" in stages:
-        rows = []
-        for fs in ["base (current)", "ratio"]:
-            for name, factory in MODELS.items():
-                rows.append({"features": fs, "model": name,
-                             **evaluate(df, FEATURE_SETS[fs], factory)})
-        results.append(run(rows, "models"))
-
-    if args.stage == "all" or "targets" in stages:
-        rows = []
-        for fs in ["base (current)", "ratio"]:
-            for model in ["rf (current)", "extra trees", "gbr huber", "hurdle rf expected"]:
-                for target in TARGETS:
-                    for clip in (None, 0.02):
-                        rows.append({"features": fs, "model": model, "target": target, "clip": clip,
-                                     **evaluate(df, FEATURE_SETS[fs], MODELS[model], target, clip)})
-        results.append(run(rows, "targets / winsorizing"))
-
-    out_dir = ROOT / "reports"
-    out_dir.mkdir(exist_ok=True)
-    path = out_dir / f"experiments_{args.stage.replace(',', '_')}.csv"
-    pd.concat(results).to_csv(path, index=False)
-    print(f"\nsaved {path}")
+    path = ROOT / "reports" / "experiments_all.csv"
+    pd.concat(tables).to_csv(path, index=False)
+    print(f"\nSaved results -> {path}")
 
 
 if __name__ == "__main__":
