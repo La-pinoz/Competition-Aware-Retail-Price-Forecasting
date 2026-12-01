@@ -18,6 +18,9 @@ __pycache__/
 .ruff_cache/
 artifacts/
 
+# Local working notes
+CLEANUP_PLAN.md
+
 # Editors
 .vscode/
 .idea/
