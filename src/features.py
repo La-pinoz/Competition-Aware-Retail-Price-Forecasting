@@ -50,16 +50,22 @@ FEATURE_COLUMNS = [
 TARGET_COLUMN = "price_diff"
 
 
+def same_value(a, b) -> np.ndarray:
+    """Equal up to float noise, with no relative tolerance."""
+    return np.isclose(a, b, rtol=0, atol=1e-6)
+
+
 def mask_own_listing_copies(raw: pd.DataFrame) -> pd.DataFrame:
     """Blanks (NaN) competitor slots whose freight exactly equals ours in the same month.
 
     Such a slot is our own listing, so its price is this month's price: the answer.
     We match on freight, not price: a price match would also flag real rivals sitting
     at our unchanged price, so a blank slot would itself hint at "no change".
+    ``python -m src.report`` measures this.
     """
     df = raw.copy()
     for i in COMPETITORS:
-        copy = np.isclose(df[f"fp{i}"], df["freight_price"], rtol=0, atol=1e-6)
+        copy = same_value(df[f"fp{i}"], df["freight_price"])
         cols = [c for c in (f"comp_{i}", f"fp{i}", f"ps{i}") if c in df.columns]
         df.loc[copy, cols] = np.nan
     return df

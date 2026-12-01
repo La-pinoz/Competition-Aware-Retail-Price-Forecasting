@@ -39,6 +39,7 @@ from sklearn.preprocessing import StandardScaler
 
 from src.evaluate import (
     HOLDOUT_START,
+    SEEDS,
     WALK_FORWARD_MONTHS,
     Persistence,
     holdout_predictions,
@@ -51,8 +52,6 @@ from src.features import CAT_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, build_cand
 from src.model import CLIP_QUANTILE, HurdlePriceModel, clip_extremes, from_log_ratio, to_log_ratio
 from src.paths import ROOT
 from src.train import PARAM_GRID
-
-SEEDS = range(5)
 
 # scikit-learn 1.9.1 sometimes raises this from inside its own parallel forests, hundreds of
 # times per run. The results are the same with or without it. All other warnings still show.

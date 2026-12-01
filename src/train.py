@@ -32,7 +32,7 @@ from src.evaluate import (
     walk_forward_predictions,
 )
 from src.features import FEATURE_COLUMNS, TARGET_COLUMN, preprocess_training_data
-from src.model import HurdlePriceModel
+from src.model import CHANGE_EPS, HurdlePriceModel
 from src.paths import ROOT
 
 # Expanding-window CV inside the training period, cut on calendar months.
@@ -119,8 +119,8 @@ def train_model(data_path: Path, model_path: Path, report_path: Path) -> dict:
         "rows_holdout": len(test_df),
         "rows_walk_forward": int(wf_mask.sum()),
         "holdout_start": f"{HOLDOUT_START:%Y-%m}",
-        "holdout_zero_change_share": float((test_df[TARGET_COLUMN] == 0).mean()),
-        "walk_forward_zero_change_share": float((df.loc[wf_mask, TARGET_COLUMN] == 0).mean()),
+        "holdout_zero_change_share": float((test_df[TARGET_COLUMN].abs() <= CHANGE_EPS).mean()),
+        "walk_forward_zero_change_share": float((df.loc[wf_mask, TARGET_COLUMN].abs() <= CHANGE_EPS).mean()),
         "cv_rmse": float(-search.best_score_),
         "best_params": search.best_params_,
         "walk_forward": wf,

@@ -1,4 +1,4 @@
-"""Evaluation code shared by src/train.py and experiments/."""
+"""Evaluation code shared by src/train.py, src/report.py and experiments/."""
 import numpy as np
 import pandas as pd
 from scipy.stats import pearsonr
@@ -10,6 +10,7 @@ from src.features import TARGET_COLUMN
 
 HOLDOUT_START = pd.Timestamp("2018-07-01")
 WALK_FORWARD_MONTHS = pd.date_range("2018-01-01", "2018-06-01", freq="MS")
+SEEDS = range(5)  # for seed-stability checks
 
 
 class Persistence(BaseEstimator, RegressorMixin):

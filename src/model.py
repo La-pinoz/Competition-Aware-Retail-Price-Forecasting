@@ -20,6 +20,7 @@ from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 
 CLIP_QUANTILE = 0.02
+CHANGE_EPS = 1e-6  # a smaller dollar move counts as "price unchanged"
 
 
 def to_log_ratio(change, lag_price):
@@ -40,7 +41,7 @@ def clip_extremes(values, quantile):
 
 class HurdlePriceModel(BaseEstimator, RegressorMixin):
     def __init__(self, clf_min_samples_leaf=3, reg_min_samples_leaf=4, reg_max_depth=15,
-                 n_estimators=300, clip_quantile=CLIP_QUANTILE, change_eps=1e-6, random_state=42):
+                 n_estimators=300, clip_quantile=CLIP_QUANTILE, change_eps=CHANGE_EPS, random_state=42):
         self.clf_min_samples_leaf = clf_min_samples_leaf
         self.reg_min_samples_leaf = reg_min_samples_leaf
         self.reg_max_depth = reg_max_depth
