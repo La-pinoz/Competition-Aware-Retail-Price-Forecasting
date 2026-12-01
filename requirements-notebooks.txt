@@ -6,4 +6,3 @@ ipykernel
 plotly
 statsmodels
 seaborn
-xgboost

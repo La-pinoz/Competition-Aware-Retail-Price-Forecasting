@@ -7,9 +7,9 @@ Retailers often set prices without systematically accounting for competitors or 
 
 ## How it works
 * **Leak-free features.** Every input is known *before* the month being priced. Our own price and freight enter only as last month's values. Competitors enter as **log price ratios**, `log(our last price / competitor price)`, which are scale-free: being 10% dearer means the same for a $20 item and a $300 one. Each competitor's **own move** since last month, the ratios to the cheapest and average competitor, and freight gaps are included too.
-* **Two target leaks found and removed.**
-  1. An earlier version computed competitor gaps from our *current* price, the quantity being predicted (see `notebooks/02`).
-  2. In the raw data a "competitor" slot is often **a copy of our own listing** for that month: identical price, freight and review score, down to freight averages like 12.93333333. This hits 25–33% of slots per competitor and 32–43 of the 52 products. `mask_own_listing_copies` in `src/features.py` blanks those slots before training, and the forests handle the gaps natively. Left in, the leak made the model look much better than it is: a 13% RMSE cut over persistence instead of the honest 7.9%.
+* **Two target leaks, and how to spot them.** Both are fixed.
+  1. An earlier version computed competitor gaps from our *current* price, the quantity being predicted: `comp1_diff = unit_price - comp_1`. The definition gives it away: `price change = comp_1 + comp1_diff - last month's price` holds exactly, so the feature carried this month's price. Competitors are now compared with last month's price.
+  2. Comparing each competitor slot with our own row for the same month shows that it is often **a copy of our own listing**: identical price and freight (down to freight averages like 12.93333333), and in all but one case the same review score. In the 676 raw rows this hits 27–36% of rows per competitor, across 32–43 of the 52 products (`notebooks/01` prints these counts). `mask_own_listing_copies` in `src/features.py` blanks those slots before training, and the forests handle the gaps natively. Left in, the leak made the model look much better than it is: a 13% RMSE cut over persistence instead of the honest 7.9%.
 
   `tests/test_features.py` guards against both leaks: if we had charged a different price this month, no feature may change.
 * **"Last month" means the previous calendar month.** Months that follow a gap in a product's history are dropped, leaving 595 usable rows.
@@ -92,15 +92,12 @@ streamlit run app.py
 ## Repository structure
 ```text
 ├── data/
-│   ├── retail_price.csv              # Raw dataset
-│   └── processed_data.csv            # Output of notebook 02 (exploration only; old leaky features)
+│   └── retail_price.csv              # Raw dataset
 ├── experiments/
 │   ├── run_experiments.py            # Feature / model / target search (walk-forward)
 │   └── tune_finalists.py             # Tuning, seed stability, paired bootstrap
 ├── notebooks/
 │   ├── 01_eda.ipynb                  # Exploratory data analysis
-│   ├── 02_feature_engineering.ipynb  # Early feature prototyping (historical, see note inside)
-│   ├── 03_model_training.ipynb       # Early model experiments (historical, see note inside)
 │   └── 04_interpretation.ipynb       # SHAP + permutation importance for the deployed model
 ├── reports/                          # metrics.json, experiment results, interpretation plots
 ├── src/
