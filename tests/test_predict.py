@@ -1,9 +1,10 @@
 import numpy as np
+import pandas as pd
 import pytest
 
 from src.features import FEATURE_COLUMNS
-from src.predict import load_prediction_model, make_prediction
-from tests.conftest import ROOT
+from src.paths import ROOT
+from src.predict import input_warnings, load_prediction_model, make_prediction
 
 
 @pytest.fixture(scope="module")
@@ -17,25 +18,34 @@ def test_bundle_metadata(bundle):
 
 
 def test_prediction_adds_up(bundle, dashboard_input):
-    price, change, explanation, row, notes, p_change = make_prediction(bundle, dashboard_input)
-    assert price == pytest.approx(dashboard_input["lag_unit_price"] + change)
-    assert 0 <= p_change <= 1
-    assert notes == []
+    result = make_prediction(bundle, dashboard_input)
+    assert result.recommended_price == pytest.approx(
+        dashboard_input["lag_unit_price"] + result.price_change)
+    assert 0 <= result.change_probability <= 1
+    assert result.warnings == []
     # SHAP contributions plus the base value reproduce the prediction exactly
-    assert explanation.base_values + explanation.values.sum() == pytest.approx(change, abs=1e-6)
-    assert list(row.columns) == FEATURE_COLUMNS
+    explanation = result.explanation
+    assert explanation.base_values + explanation.values.sum() == pytest.approx(result.price_change, abs=1e-6)
+    assert list(result.features.columns) == FEATURE_COLUMNS
 
 
 def test_matching_competitors_means_little_change(bundle, dashboard_input):
     price = dashboard_input["lag_unit_price"]
     same = {**dashboard_input, **{f"comp_{i}": price for i in (1, 2, 3)},
             **{f"lag_comp_{i}": price for i in (1, 2, 3)}}
-    _, change, *_ = make_prediction(bundle, same)
-    assert abs(change) < 0.05 * dashboard_input["lag_unit_price"]
+    assert abs(make_prediction(bundle, same).price_change) < 0.05 * price
 
 
 def test_out_of_range_inputs_are_flagged(bundle, dashboard_input):
     odd = {**dashboard_input, "prediction_date": "2021-01-01", "lag_unit_price": 5000.0}
-    *_, notes, _ = make_prediction(bundle, odd)
-    assert len(notes) == 2
-    assert np.isfinite(make_prediction(bundle, odd)[1])
+    result = make_prediction(bundle, odd)
+    assert len(result.warnings) == 2
+    assert np.isfinite(result.price_change)
+
+
+def test_month_warning_names_the_training_period_stored_in_the_bundle():
+    # months are counted from Jan 2017 = 0, so 2 is Mar 2017 and 14 is Mar 2018
+    bundle = {"months_since_start_range": [2, 14], "lag_unit_price_range": [1.0, 100.0]}
+    row = pd.DataFrame({"months_since_start": [15], "lag_unit_price": [50.0]})
+    [note] = input_warnings(bundle, row)
+    assert "(Mar 2017 – Mar 2018)" in note

@@ -1,4 +1,6 @@
 """The experiment-only columns from build_candidate_features, on a hand-worked price history."""
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -80,24 +82,13 @@ def test_copied_competitor_slot_is_blanked_unless_masking_is_off(history):
     })
 
 
-def test_candidate_columns_do_not_depend_on_this_months_price_or_demand(raw):
+def test_candidate_columns_do_not_depend_on_this_months_price_or_demand(reprice_last_month):
     """The leakage guard of test_features.py, extended to the columns only experiments use."""
     candidates = [*FEATURE_COLUMNS,
                   *(f"comp{i}_gap" for i in (1, 2, 3)), *(f"ps{i}_gap" for i in (1, 2, 3)),
                   "prev_change_pct", "prev_changed", "lag_vs_hist", "lag_log_qty", "lag_customers",
                   "months_since_last"]
-    month = pd.to_datetime(raw["month_year"], format="%d-%m-%Y")
-    last = month == month.max()  # the last month, so no later row lags on the changed values
-    changed = raw.copy()
-    for i in (1, 2, 3):  # slots that copy our row would have followed our price
-        copied = last & np.isclose(raw[f"fp{i}"], raw["freight_price"], rtol=0, atol=1e-6)
-        changed.loc[copied, f"comp_{i}"] = raw.loc[copied, "unit_price"] * 1.37
-    changed.loc[last, "unit_price"] = raw.loc[last, "unit_price"] * 1.37
-    changed.loc[last, ["qty", "customers"]] = raw.loc[last, ["qty", "customers"]] * 3
-
     for consecutive_only in (True, False):
-        before = build_candidate_features(raw, consecutive_only=consecutive_only)
-        after = build_candidate_features(changed, consecutive_only=consecutive_only)
-        rows = before["month_year"] == month.max()
-        assert rows.sum() > 0
+        pipeline = partial(build_candidate_features, consecutive_only=consecutive_only)
+        before, after, rows = reprice_last_month(pipeline)
         pd.testing.assert_frame_equal(before.loc[rows, candidates], after.loc[rows, candidates])

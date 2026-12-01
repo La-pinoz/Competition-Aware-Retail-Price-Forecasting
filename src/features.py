@@ -12,9 +12,7 @@ current-month row. Training blanks them (mask_own_listing_copies).
 import numpy as np
 import pandas as pd
 
-# --------------------------------------------------------------------------
-# Constants derived from the raw dataset (data/retail_price.csv)
-# --------------------------------------------------------------------------
+# Facts about the raw dataset (data/retail_price.csv)
 DATE_FORMAT = "%d-%m-%Y"
 START_YEAR = 2017
 START_MONTH = 1  # first month present in the raw data (Jan 2017)
@@ -35,10 +33,10 @@ CATEGORIES = [
 CAT_COLUMNS = [f"cat_{c}" for c in CATEGORIES if c != BASELINE_CATEGORY]
 COMPETITORS = (1, 2, 3)
 
-# The exact feature order expected by the model. Competitor prices enter as
-# log ratios (scale-free: being 10% above a rival means the same for a $20 or
-# a $300 product), which beat raw dollar gaps in experiments/. Each
-# competitor's own move since last month (comp{i}_moved) helped too.
+# The model's inputs, in the order it expects them: product attributes, our last
+# price, log price ratios against competitors (scale-free: being 10% above a rival
+# means the same for a $20 or a $300 product), each competitor's own move since
+# last month, freight gaps, calendar month and trend, and category dummies.
 FEATURE_COLUMNS = [
     "product_weight_g", "product_score",
     "lag_unit_price",
@@ -51,30 +49,13 @@ FEATURE_COLUMNS = [
 
 TARGET_COLUMN = "price_diff"
 
-# --------------------------------------------------------------------------
-# Building blocks
-# --------------------------------------------------------------------------
-
 
 def mask_own_listing_copies(raw: pd.DataFrame) -> pd.DataFrame:
-    """Blanks competitor slots that are a copy of our own row for that month.
+    """Blanks (NaN) competitor slots whose freight exactly equals ours in the same month.
 
-    In the Kaggle data a "competitor" slot often holds our own listing: its price,
-    freight and review score match ours for the *same* month, to every decimal
-    (freight is a per-order average such as 12.93333333, so this can't happen by
-    chance). It affects 25-33% of slots per competitor. Left in, it hands the model
-    this month's price, i.e. the answer.
-
-    A slot is flagged when its freight equals ours to every decimal. In this data
-    that flags exactly the slots whose price matches too, and it keeps the
-    features independent of our current price, so the flag can't carry the
-    answer (P(change) is 0.43-0.47 for flagged rows vs 0.48-0.50 for the rest).
-    Matching on price would not be safe: it would also flag real competitors
-    sitting at our unchanged price, so "missing" would itself hint at "no change".
-
-    Training only. On the dashboard the user enters real competitor prices.
-    Flagged values become NaN; the random forests handle missing values natively
-    and min/mean competitor features use whichever competitors remain.
+    Such a slot is our own listing, so its price is this month's price: the answer.
+    We match on freight, not price: a price match would also flag real rivals sitting
+    at our unchanged price, so a blank slot would itself hint at "no change".
     """
     df = raw.copy()
     for i in COMPETITORS:
@@ -131,11 +112,12 @@ def engineer_competitor_features(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def engineer_temporal_features(df: pd.DataFrame, date_col: str = "month_year") -> pd.DataFrame:
-    """Cyclical month encoding plus a linear trend counted from Jan 2017."""
-    df = df.copy()
-    if not pd.api.types.is_datetime64_any_dtype(df[date_col]):
-        df[date_col] = pd.to_datetime(df[date_col])
+    """Cyclical month encoding plus a linear trend counted from Jan 2017.
 
+    ``date_col`` must already be a datetime column: the two pipelines parse their own
+    inputs, because the raw data and the dashboard use different date formats.
+    """
+    df = df.copy()
     month = df[date_col].dt.month
     year = df[date_col].dt.year
 
@@ -143,6 +125,12 @@ def engineer_temporal_features(df: pd.DataFrame, date_col: str = "month_year") -
     df["month_cos"] = np.cos(2 * np.pi * month / 12)
     df["months_since_start"] = (year - START_YEAR) * 12 + (month - START_MONTH)
     return df
+
+
+def month_label(months_since_start: int) -> str:
+    """The months_since_start feature turned back into a date, e.g. 1 -> "Feb 2017"."""
+    month = pd.Timestamp(START_YEAR, START_MONTH, 1) + pd.DateOffset(months=months_since_start)
+    return f"{month:%b %Y}"
 
 
 def encode_categories(df: pd.DataFrame, category_col: str = "product_category_name") -> pd.DataFrame:
@@ -155,6 +143,7 @@ def encode_categories(df: pd.DataFrame, category_col: str = "product_category_na
         if category != BASELINE_CATEGORY:
             df[f"cat_{category}"] = (df[category_col] == category).astype(int)
     return df
+
 
 def engineer_candidate_features(df: pd.DataFrame) -> pd.DataFrame:
     """Adds the columns that experiments/ compares but the deployed model doesn't use.
@@ -184,10 +173,6 @@ def engineer_candidate_features(df: pd.DataFrame) -> pd.DataFrame:
     df["lag_log_qty"] = np.log1p(grouped["qty"].shift(1))
     df["lag_customers"] = grouped["customers"].shift(1)
     return df
-
-# --------------------------------------------------------------------------
-# Pipelines
-# --------------------------------------------------------------------------
 
 
 def build_candidate_features(raw: pd.DataFrame, consecutive_only: bool = True,
@@ -226,13 +211,16 @@ def preprocess_inference_data(input_dict: dict) -> pd.DataFrame:
 
     Expected keys: selected_category, product_weight_g, product_score,
     lag_unit_price, lag_freight_price, comp_1..comp_3, fp1..fp3,
-    lag_comp_1..lag_comp_3 (competitor prices last month), prediction_date.
+    lag_comp_1..lag_comp_3 (competitor prices last month), prediction_date
+    (a date, a Timestamp or an ISO 8601 string such as "2018-08-01").
+
+    Nothing is masked here: the user enters real competitor prices.
     """
     df = pd.DataFrame([input_dict]).rename(columns={
         "prediction_date": "date",
         "selected_category": "product_category_name",
     })
-    df["date"] = pd.to_datetime(df["date"])
+    df["date"] = pd.to_datetime(df["date"], format="ISO8601")
 
     df = engineer_competitor_features(df)
     df = engineer_temporal_features(df, date_col="date")

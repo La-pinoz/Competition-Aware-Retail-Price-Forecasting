@@ -1,15 +1,13 @@
 import datetime
 import json
-from pathlib import Path
 
 import matplotlib.pyplot as plt
 import shap
 import streamlit as st
 
 from src.features import CATEGORIES
+from src.paths import ROOT
 from src.predict import load_prediction_model, make_prediction
-
-ROOT = Path(__file__).resolve().parent
 
 st.set_page_config(page_title="Price Optimizer", layout="wide")
 
@@ -25,18 +23,20 @@ def get_metrics():
     return json.loads(path.read_text()) if path.exists() else None
 
 
+def metrics_table(results: dict) -> str:
+    rows = [f"| {name} | {m['rmse']:.2f} | {m['mae']:.2f} |" for name, m in results.items()]
+    return "\n".join(["| Model | RMSE | MAE |", "|---|---|---|", *rows])
+
+
 bundle = get_model()
 
-st.title("🏷️ Price Optimization Dashboard")
+st.title("Price Optimization Dashboard")
 st.caption(
     "Enter last month's price and this month's competitor prices, then click "
     "**Calculate Recommended Price**. The model predicts the month-over-month "
     "change in unit price and explains it with SHAP."
 )
 
-# --------------------------------------------------------------------------
-# Inputs
-# --------------------------------------------------------------------------
 st.sidebar.header("Inputs")
 selected_category = st.sidebar.selectbox("Product Category", CATEGORIES)
 
@@ -71,9 +71,6 @@ prediction_date = st.sidebar.date_input("Month to price", value=datetime.date(20
 
 calculate_clicked = st.sidebar.button("Calculate Recommended Price", type="primary")
 
-# --------------------------------------------------------------------------
-# Prediction + explanation
-# --------------------------------------------------------------------------
 if calculate_clicked:
     raw_input = {
         "selected_category": selected_category,
@@ -84,16 +81,16 @@ if calculate_clicked:
         **comp,
         "prediction_date": prediction_date,
     }
-    price, change, explanation, _, notes, p_change = make_prediction(bundle, raw_input)
+    result = make_prediction(bundle, raw_input)
 
-    for note in notes:
+    for note in result.warnings:
         st.warning(note)
 
     col1, col2, col3, col4 = st.columns(4)
     col1.metric("Last Month's Price", f"${lag_unit_price:,.2f}")
-    col2.metric("Chance of a Price Change", f"{p_change:.0%}")
-    col3.metric("Expected Change", f"${change:+,.2f}")
-    col4.metric("Recommended Unit Price", f"${price:,.2f}")
+    col2.metric("Chance of a Price Change", f"{result.change_probability:.0%}")
+    col3.metric("Expected Change", f"${result.price_change:+,.2f}")
+    col4.metric("Recommended Unit Price", f"${result.recommended_price:,.2f}")
 
     st.divider()
     st.subheader("Why this change? (SHAP)")
@@ -103,17 +100,11 @@ if calculate_clicked:
                "positive when we were more expensive; `comp_moved` = log(competitor price / their "
                "price last month), positive when they raised it.")
     fig = plt.figure()
-    shap.plots.waterfall(explanation, show=False)
+    shap.plots.waterfall(result.explanation, show=False)
     st.pyplot(fig)
     plt.close(fig)
 else:
     st.info("Fill in the inputs on the left and click **Calculate Recommended Price**.")
-
-
-def metrics_table(results: dict) -> str:
-    rows = [f"| {name} | {m['rmse']:.2f} | {m['mae']:.2f} |" for name, m in results.items()]
-    return "\n".join(["| Model | RMSE | MAE |", "|---|---|---|", *rows])
-
 
 metrics = get_metrics()
 if metrics:
@@ -129,8 +120,9 @@ if metrics:
                     f"({metrics['rows_holdout']} product-months; small, so noisy).")
         st.markdown(metrics_table(metrics["holdout"]))
         st.markdown(
-            f"About {metrics['walk_forward_zero_change_share']:.0%} of months have no price change, "
-            "so 'keep last month's price' is a strong baseline. The model estimates the chance of "
+            f"About {metrics['walk_forward_zero_change_share']:.0%} of the walk-forward product-months "
+            "have no price change, so 'keep last month's price' (persistence) is a strong baseline. "
+            "The model estimates the chance of "
             "a change and its likely size, and multiplies them. Treat the recommendation as a "
             "signal, not a decision."
         )

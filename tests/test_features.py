@@ -1,3 +1,5 @@
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -5,6 +7,7 @@ import pytest
 from src.features import (
     FEATURE_COLUMNS,
     TARGET_COLUMN,
+    build_candidate_features,
     mask_own_listing_copies,
     preprocess_inference_data,
     preprocess_training_data,
@@ -19,45 +22,22 @@ def test_training_frame_shape(raw):
     assert np.allclose(df["unit_price"] - df["lag_unit_price"], df[TARGET_COLUMN])
 
 
-def _with_copied_slots_following_our_price(raw: pd.DataFrame, rows: pd.Series, factor: float) -> pd.DataFrame:
-    """Changes our price in `rows`, and the competitor slots that copy our row along with it,
-    as they would in the raw data if we had charged a different price."""
-    out = raw.copy()
-    for i in (1, 2, 3):
-        copied = rows & np.isclose(out[f"fp{i}"], out["freight_price"], rtol=0, atol=1e-6)
-        out.loc[copied, f"comp_{i}"] = out.loc[copied, "unit_price"] * factor
-    out.loc[rows, "unit_price"] = out.loc[rows, "unit_price"] * factor
-    return out
-
-
-def test_features_do_not_depend_on_this_months_price(raw):
+def test_features_do_not_depend_on_this_months_price(reprice_last_month):
     """Leakage guard: if we had charged a different price this month, no feature may move.
 
     Only the target may change. Both earlier leaks (competitor gaps computed from the
     current price, and competitor slots that copy our own row) fail this test.
     """
-    month = pd.to_datetime(raw["month_year"], format="%d-%m-%Y")
-    last = month == month.max()  # next month's lags are untouched because there is no next month
-    a = preprocess_training_data(raw)
-    b = preprocess_training_data(_with_copied_slots_following_our_price(raw, last, 1.37))
-    rows = a["month_year"] == month.max()
-    assert rows.sum() > 0
-    pd.testing.assert_frame_equal(a.loc[rows, FEATURE_COLUMNS], b.loc[rows, FEATURE_COLUMNS])
-    assert not np.allclose(a.loc[rows, TARGET_COLUMN], b.loc[rows, TARGET_COLUMN])
+    before, after, rows = reprice_last_month(preprocess_training_data)
+    pd.testing.assert_frame_equal(before.loc[rows, FEATURE_COLUMNS], after.loc[rows, FEATURE_COLUMNS])
+    assert not np.allclose(before.loc[rows, TARGET_COLUMN], after.loc[rows, TARGET_COLUMN])
 
 
-def test_leak_guard_catches_unmasked_copies(raw, monkeypatch):
+def test_leak_guard_catches_unmasked_copies(reprice_last_month):
     """The guard above would have failed on the leaky pipeline (copies left in)."""
-    import src.features as features
-    monkeypatch.setattr(features, "mask_own_listing_copies", lambda df: df.copy())
-    month = pd.to_datetime(raw["month_year"], format="%d-%m-%Y")
-    last = month == month.max()
-    a = features.preprocess_training_data(raw)
-    b = features.preprocess_training_data(_with_copied_slots_following_our_price(raw, last, 1.37))
-    rows = a["month_year"] == month.max()
-    before = a.loc[rows, FEATURE_COLUMNS].to_numpy(float)
-    after = b.loc[rows, FEATURE_COLUMNS].to_numpy(float)
-    assert not np.allclose(before, after, equal_nan=True)
+    before, after, rows = reprice_last_month(partial(build_candidate_features, mask_copies=False))
+    assert not np.allclose(before.loc[rows, FEATURE_COLUMNS].to_numpy(float),
+                           after.loc[rows, FEATURE_COLUMNS].to_numpy(float), equal_nan=True)
 
 
 def test_own_listing_copies_are_masked():
@@ -113,6 +93,12 @@ def test_inference_matches_training_features(raw):
     })
     assert list(features.columns) == FEATURE_COLUMNS
     np.testing.assert_allclose(features.iloc[0].to_numpy(float), row[FEATURE_COLUMNS].to_numpy(float))
+
+
+def test_inference_rejects_a_date_that_is_not_iso(dashboard_input):
+    # "01-08-2018" is 1 August in the raw data; parsed without a format it silently becomes 8 January
+    with pytest.raises(ValueError, match="ISO8601"):
+        preprocess_inference_data({**dashboard_input, "prediction_date": "01-08-2018"})
 
 
 def test_unknown_category_is_rejected(dashboard_input):

@@ -106,7 +106,8 @@ streamlit run app.py
 │   ├── model.py                      # HurdlePriceModel
 │   ├── evaluate.py                   # Walk-forward and holdout evaluation, metrics, baselines
 │   ├── train.py                      # Tuning, evaluation report; writes model.pkl
-│   └── predict.py                    # Inference, SHAP, out-of-range input warnings
+│   ├── predict.py                    # Inference, SHAP, out-of-range input warnings
+│   └── paths.py                      # Project root, shared by the scripts, the app and tests
 ├── tests/                            # pytest: leakage guards, parity, model, inference, dashboard
 ├── .github/workflows/ci.yml          # Lint, tests, reproducibility check, Docker build + health check
 ├── app.py                            # Streamlit dashboard

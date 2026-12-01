@@ -33,8 +33,7 @@ from src.evaluate import (
 )
 from src.features import FEATURE_COLUMNS, TARGET_COLUMN, preprocess_training_data
 from src.model import HurdlePriceModel
-
-ROOT = Path(__file__).resolve().parents[1]
+from src.paths import ROOT
 
 # Expanding-window CV inside the training period, cut on calendar months.
 CV_WINDOWS = [

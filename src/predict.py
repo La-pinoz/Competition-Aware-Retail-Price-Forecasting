@@ -1,5 +1,6 @@
 """Inference + SHAP explanation for the dashboard."""
 import warnings
+from dataclasses import dataclass
 
 import joblib
 import numpy as np
@@ -7,7 +8,17 @@ import pandas as pd
 import shap
 import sklearn
 
-from src.features import FEATURE_COLUMNS, preprocess_inference_data
+from src.features import FEATURE_COLUMNS, month_label, preprocess_inference_data
+
+
+@dataclass
+class Prediction:
+    recommended_price: float
+    price_change: float  # in dollars, from last month's price
+    change_probability: float
+    explanation: shap.Explanation  # SHAP contributions to price_change
+    features: pd.DataFrame  # the one row the model saw
+    warnings: list[str]  # inputs outside the training range
 
 
 def load_prediction_model(model_path: str = "model.pkl") -> dict:
@@ -35,30 +46,30 @@ def load_prediction_model(model_path: str = "model.pkl") -> dict:
     return bundle
 
 
-def input_warnings(bundle: dict, row) -> list[str]:
+def input_warnings(bundle: dict, row: pd.DataFrame) -> list[str]:
     """Flags inputs outside what the model saw in training (trees can't extrapolate)."""
     notes = []
     lo, hi = bundle["months_since_start_range"]
     if not lo <= row["months_since_start"].iloc[0] <= hi:
-        notes.append("The selected month is outside the training period (Feb 2017 – Aug 2018); "
-                     "the trend feature is held at its last learned value.")
+        notes.append(f"The selected month is outside the training period ({month_label(lo)} – "
+                     f"{month_label(hi)}); the trend feature is held at the nearest value "
+                     "seen in training.")
     lo, hi = bundle["lag_unit_price_range"]
     if not lo <= row["lag_unit_price"].iloc[0] <= hi:
         notes.append(f"Last month's price is outside the training range (${lo:,.2f} – ${hi:,.2f}).")
     return notes
 
 
-def make_prediction(bundle: dict, user_input_dict: dict):
-    """
-    Returns:
-        tuple: (recommended_price, predicted_price_change, shap_explanation,
-                model_row, warnings, change_probability)
-    """
+def make_prediction(bundle: dict, user_input_dict: dict) -> Prediction:
+    """Prices one dashboard input (keys as in preprocess_inference_data) and explains it."""
     row = preprocess_inference_data(user_input_dict)
     model = bundle["model"]
-    predicted_change = float(model.predict(row)[0])
-    recommended_price = float(user_input_dict["lag_unit_price"]) + predicted_change
-    explanation = bundle["explainer"](row)[0]
-    change_probability = float(model.change_probability(row)[0])
-    return (recommended_price, predicted_change, explanation, row,
-            input_warnings(bundle, row), change_probability)
+    price_change = float(model.predict(row)[0])
+    return Prediction(
+        recommended_price=float(user_input_dict["lag_unit_price"]) + price_change,
+        price_change=price_change,
+        change_probability=float(model.change_probability(row)[0]),
+        explanation=bundle["explainer"](row)[0],
+        features=row,
+        warnings=input_warnings(bundle, row),
+    )

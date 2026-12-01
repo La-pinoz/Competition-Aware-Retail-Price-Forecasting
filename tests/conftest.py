@@ -1,14 +1,45 @@
-from pathlib import Path
-
+import numpy as np
 import pandas as pd
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from src.features import COMPETITORS, DATE_FORMAT
+from src.paths import ROOT
 
 
 @pytest.fixture(scope="session")
 def raw() -> pd.DataFrame:
     return pd.read_csv(ROOT / "data" / "retail_price.csv")
+
+
+@pytest.fixture(scope="session")
+def reprice_last_month(raw):
+    """The leakage-guard scenario: what if we had charged 37% more in the data's last month?
+
+    The competitor slots that copy our row follow our price, as they would in the raw data,
+    and that month's demand changes too. Only the last month is changed, so no later row
+    lags on the new values.
+
+    Returns a function: pipeline -> (frame as recorded, frame as repriced, last-month row mask).
+    """
+    month = pd.to_datetime(raw["month_year"], format=DATE_FORMAT)
+    last = month == month.max()
+    repriced = raw.copy()
+    new_price = raw["unit_price"] * 1.37
+    for i in COMPETITORS:
+        # Repeats the rule in mask_own_listing_copies on purpose: a guard that called it
+        # would share its bugs
+        copied = last & np.isclose(raw[f"fp{i}"], raw["freight_price"], rtol=0, atol=1e-6)
+        repriced.loc[copied, f"comp_{i}"] = new_price[copied]
+    repriced.loc[last, "unit_price"] = new_price[last]
+    repriced.loc[last, ["qty", "customers"]] *= 3
+
+    def run(pipeline):
+        before, after = pipeline(raw), pipeline(repriced)
+        rows = before["month_year"] == month.max()
+        assert rows.sum() > 0
+        return before, after, rows
+
+    return run
 
 
 @pytest.fixture

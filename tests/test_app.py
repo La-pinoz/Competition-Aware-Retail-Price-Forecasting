@@ -1,7 +1,7 @@
 """Smoke test: the dashboard renders and produces a recommendation without errors."""
 from streamlit.testing.v1 import AppTest
 
-from tests.conftest import ROOT
+from src.paths import ROOT
 
 
 def test_dashboard_end_to_end():

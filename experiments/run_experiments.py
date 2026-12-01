@@ -21,7 +21,6 @@ Stages:
   6. seed stability of the winner
 """
 import warnings
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -50,9 +49,9 @@ from src.evaluate import (
 )
 from src.features import CAT_COLUMNS, FEATURE_COLUMNS, TARGET_COLUMN, build_candidate_features
 from src.model import CLIP_QUANTILE, HurdlePriceModel, clip_extremes, from_log_ratio, to_log_ratio
+from src.paths import ROOT
 from src.train import PARAM_GRID
 
-ROOT = Path(__file__).resolve().parents[1]
 SEEDS = range(5)
 
 # scikit-learn 1.9.1 sometimes raises this from inside its own parallel forests, hundreds of
